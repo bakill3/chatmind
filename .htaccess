@@ -1,0 +1,13 @@
+# For setups (e.g. XAMPP htdocs) where the project root is the web root:
+# serve only the public/ directory and never expose app code, .env or the database.
+Options -Indexes
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^(app|views|lang|database|storage|tests|bin|docker|samples|\.git|\.env) - [F,L]
+    RewriteRule ^$ public/ [L]
+    RewriteCond %{REQUEST_URI} !^/public/
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
