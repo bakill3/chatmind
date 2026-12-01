@@ -1,0 +1,28 @@
+name: Bug report
+description: Something isn't working
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "⚠️ Never paste real conversations. Redact names and messages, or use the demo chat."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `php bin/chatmind doctor`
+      render: text
+  - type: input
+    id: model
+    attributes:
+      label: Model server and model
+      placeholder: "Ollama 0.x · gemma3:4b"

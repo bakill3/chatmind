@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: PHP ${{ matrix.php }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.1', '8.2', '8.3', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: pdo_sqlite, mbstring, curl, intl, zip
+          coverage: none
+
+      - name: Lint PHP
+        run: |
+          find app views lang public tests -name '*.php' -print0 | xargs -0 -n1 php -l > /dev/null
+          php -l bin/chatmind > /dev/null
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check public/assets/js/app.js
+          node --check public/assets/js/theme.js
+          node --check samples/generate-demo.js
+
+      - name: Unit & integration tests
+        run: php tests/run.php
+
+      - name: Smoke test (real HTTP server)
+        env:
+          DB_PATH: /tmp/chatmind-ci.sqlite
+        run: |
+          php -S 127.0.0.1:8000 -t public public/index.php > /tmp/server.log 2>&1 &
+          sleep 1
+          set -e
+          for path in / /login /register; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:8000$path")
+            echo "$path -> $code"; [ "$code" = "200" ]
+          done
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/app)" = "302" ]
+          [ "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8000/login)" = "419" ]
+          # Register, import the demo chat, open it.
+          jar=/tmp/jar; tok() { curl -s -c $jar -b $jar "$1" | grep -o 'name="_csrf" value="[^"]*"' | head -1 | sed 's/.*value="//;s/"//'; }
+          curl -s -c $jar -b $jar -o /dev/null --data-urlencode "_csrf=$(tok http://127.0.0.1:8000/register)" \
+            -d "name=CI User&email=ci@example.com&password=password123" http://127.0.0.1:8000/register
+          curl -s -c $jar -b $jar -o /dev/null -d "_csrf=$(tok http://127.0.0.1:8000/app)" http://127.0.0.1:8000/app/demo
+          code=$(curl -s -b $jar -o /tmp/conv.html -w '%{http_code}' http://127.0.0.1:8000/app/c/1)
+          echo "conversation -> $code"; [ "$code" = "200" ]
+          grep -q 'Sam Rivera' /tmp/conv.html
+          curl -s -b $jar 'http://127.0.0.1:8000/api/search?q=biscuit' | grep -q '"ok":true'
+          ! grep -iE 'fatal|warning|notice|deprecated' storage/logs/php-error.log 2>/dev/null
+
+  docker:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t chatmind:ci .
+      - name: Boot and respond
+        run: |
+          docker run -d --name cm -p 8080:80 chatmind:ci
+          for i in $(seq 1 20); do curl -fs http://127.0.0.1:8080/ > /dev/null && break; sleep 1; done
+          curl -fs http://127.0.0.1:8080/ | grep -q ChatMind
+          curl -fs http://127.0.0.1:8080/assets/css/app.css > /dev/null
+          [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/app)" = "302" ]
