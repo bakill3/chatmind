@@ -1,0 +1,10 @@
+.git
+.github
+.env
+storage/*.sqlite*
+storage/logs/*.log
+docs
+tests
+node_modules
+llama
+*.gguf

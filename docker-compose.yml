@@ -1,0 +1,44 @@
+# One command, fully local:   docker compose up -d   ->  http://localhost:8000
+# The first start downloads the gemma3:4b model (~3.3 GB) into the ollama volume.
+services:
+  chatmind:
+    build: .
+    ports:
+      - "8000:80"
+    environment:
+      LLM_BASE_URL: http://ollama:11434/v1
+      LLM_MODEL: ${LLM_MODEL:-gemma3:4b}
+      ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
+    volumes:
+      - chatmind-data:/var/www/html/storage
+    depends_on:
+      - ollama
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:latest
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+    # NVIDIA GPU? Uncomment (requires the NVIDIA Container Toolkit):
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  # One-shot helper that pulls the model, then exits.
+  model-pull:
+    image: ollama/ollama:latest
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_HOST: ollama:11434
+    entrypoint: ["/bin/sh", "-c", "sleep 5 && ollama pull ${LLM_MODEL:-gemma3:4b}"]
+    restart: "no"
+
+volumes:
+  chatmind-data:
+  ollama-models:
