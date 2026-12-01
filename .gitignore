@@ -1,24 +1,28 @@
-# local runtime
+# Local config & runtime data (never commit chats or databases)
 .env
+/storage/*.sqlite
+/storage/*.sqlite-*
+/storage/logs/*
+!/storage/logs/.gitkeep
+/uploads/
 *.log
 
-# user data & large artifacts
-/uploads/
+# Local models / binaries
 llama/
-llama/*.dll
-llama/*.exe
 *.gguf
 *.bin
 *.exe
 *.dll
 
-# caches
-*.cache
-__pycache__/
+# Tooling caches
 .venv/
 venv/
+__pycache__/
+node_modules/
+.phpunit.cache/
+*.cache
 
-# OS/IDE
+# OS / IDE
 .DS_Store
 Thumbs.db
 *.swp
