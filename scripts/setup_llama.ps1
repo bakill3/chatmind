@@ -38,6 +38,11 @@ if (-not (Test-Path $ModelPath)) {
 $HostAddr = $env:HOST; if (-not $HostAddr) { $HostAddr = "127.0.0.1" }
 $Port     = $env:PORT; if (-not $Port)     { $Port = "8080" }
 
+Write-Host ""
+Write-Host "  llama.cpp server starting. In ChatMind .env set:"
+Write-Host "    LLM_BASE_URL=http://$($HostAddr):$($Port)/v1"
+Write-Host ""
+
 # Run server (OpenAI-compatible)
 python -m llama_cpp.server `
   --host $HostAddr `

@@ -27,6 +27,11 @@ fi
 HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8080}"
 
+echo ""
+echo "  llama.cpp server starting. In ChatMind .env set:"
+echo "    LLM_BASE_URL=http://${HOST}:${PORT}/v1"
+echo ""
+
 exec .venv/bin/python -m llama_cpp.server \
   --host "$HOST" \
   --port "$PORT" \
