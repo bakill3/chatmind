@@ -11,7 +11,7 @@ $pageTitle = isset($title) && $title !== '' ? $title . ' · ChatMind' : 'ChatMin
 <meta name="description" content="<?= e(t('meta.description')) ?>">
 <meta name="csrf-token" content="<?= e(Csrf::token()) ?>">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#0a0a0b">
+<meta name="theme-color" content="#eef1f7">
 <link rel="icon" href="/assets/img/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 <script src="<?= e(asset('js/theme.js')) ?>"></script>

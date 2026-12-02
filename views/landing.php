@@ -131,8 +131,9 @@
           <p><?= e(t('landing.f_personas_body')) ?></p>
         </article>
         <article class="tile t-span-3 reveal">
-          <h3><?= icon('globe') ?> <?= e(t('landing.f_lang_title')) ?></h3>
-          <p><?= e(t('landing.f_lang_body')) ?></p>
+          <h3><?= icon('zap') ?> <?= e(t('landing.f_sync_title')) ?></h3>
+          <p><?= e(t('landing.f_sync_body')) ?></p>
+          <div class="tile-visual models-list"><span>chats</span><span>photos</span><span>voice notes</span><span>profile pictures</span><span>live</span></div>
         </article>
         <article class="tile t-span-3 reveal">
           <h3><?= icon('cpu') ?> <?= e(t('landing.f_models_title')) ?></h3>
