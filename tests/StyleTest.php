@@ -1,0 +1,90 @@
+<?php
+declare(strict_types=1);
+
+use ChatMind\Chat\Examples;
+use ChatMind\Chat\PromptBuilder;
+use ChatMind\Chat\StyleLab;
+
+function smsg(string $sender, string $body): array
+{
+    return ['sender' => $sender, 'body' => $body, 'kind' => 'text', 'sent_at' => null];
+}
+
+function style_chat(): array
+{
+    return [
+        smsg('Sam', 'want to grab pizza tonight?'),
+        smsg('Alex', 'yesss'),
+        smsg('Alex', 'pizza always'),
+        smsg('Sam', 'did you finish the report'),
+        smsg('Alex', 'nope lol tomorrow'),
+        smsg('Sam', 'pizza again on friday?'),
+        smsg('Alex', 'obviously'),
+        ['sender' => 'Sam', 'body' => '<Media omitted>', 'kind' => 'media', 'sent_at' => null],
+        smsg('Sam', 'how was the movie'),
+        smsg('Alex', 'kinda mid ngl'),
+    ];
+}
+
+test('Examples: pairs group bursts and similar() finds the matching situation', function () {
+    $pairs = Examples::pairs(style_chat(), 'Alex');
+    T::eq(4, count($pairs), 'one pair per them-then-me exchange');
+    T::contains('pizza always', $pairs[0]['me']);
+    $hits = Examples::similar('pizza later?', $pairs, 2);
+    T::ok($hits !== [], 'finds a pizza exchange');
+    T::contains('pizza', $hits[0]['them']);
+    T::eq([], Examples::similar('quantum chromodynamics', $pairs, 2), 'unrelated queries return nothing');
+});
+
+test('Prompt: sensitive messages and laugh detection', function () {
+    T::ok(PromptBuilder::isSensitive('do you think we could be together?'));
+    T::ok(PromptBuilder::isSensitive('tenho saudades tuas'));
+    T::ok(!PromptBuilder::isSensitive('pizza tonight?'));
+    T::ok(PromptBuilder::laughs('HAHAHA no way'));
+    T::ok(PromptBuilder::laughs('kkkk sério'));
+    T::ok(!PromptBuilder::laughs('that is a big question'));
+});
+
+test('Prompt: polish applies casing, period and emoji habits', function () {
+    $fp = ['lowercase_start_pct' => 90, 'ends_period_pct' => 2, 'emoji_pct' => 1];
+    T::eq('sounds good', PromptBuilder::polish('Sounds good.', $fp));
+    T::eq('I mean sure', PromptBuilder::polish('I mean sure.', $fp), 'keeps a capital I');
+    T::eq('Sounds good.', PromptBuilder::polish('Sounds good.', null), 'no fingerprint, no change');
+});
+
+test('Prompt: styleScore prefers drafts in the user\'s own words', function () {
+    $chat = style_chat();
+    $vocab = PromptBuilder::vocabulary($chat, 'Alex');
+    $fp = ['avg_words' => 2.0, 'lowercase_start_pct' => 100, 'ends_period_pct' => 0, 'emoji_pct' => 0];
+    $mine = PromptBuilder::styleScore('nope tomorrow lol', $fp, $vocab);
+    $other = PromptBuilder::styleScore('Absolutely, I would be delighted to attend this evening.', $fp, $vocab);
+    T::ok($mine > $other, "own words score higher ({$mine} vs {$other})");
+    T::ok($mine >= 0 && $mine <= 100);
+});
+
+test('StyleLab: turns and JSONL dataset export', function () {
+    $turns = StyleLab::turns(style_chat(), 'Alex');
+    T::eq(4, count($turns));
+    T::eq("yesss\npizza always", $turns[0]['me']);
+    $fh = fopen('php://memory', 'w+b');
+    T::eq(4, StyleLab::export(style_chat(), 'Alex', $fh));
+    rewind($fh);
+    $first = json_decode((string) fgets($fh), true);
+    T::eq('assistant', $first['messages'][2]['role']);
+    T::eq("yesss\npizza always", $first['messages'][2]['content']);
+    T::contains('Sam: want to grab pizza tonight?', $first['messages'][1]['content']);
+});
+
+test('Replies: edited drafts are stored and shown to the model as corrections', function () {
+    $uid = fresh_user('Edit Tester');
+    $parsed = ChatMind\Chat\Parser::parseText("01/01/2024, 10:00 - Alex: hey\n01/01/2024, 10:01 - Sam: hi\n");
+    $cid = ChatMind\Chat\Conversations::import($uid, 'Alex', $parsed);
+    ChatMind\Chat\Conversations::saveReply($cid, 'hi', 'yo whats up', 'approved', 'match', 'm', 'Hello! How are you doing today?');
+    ChatMind\Chat\Conversations::saveReply($cid, 'ok', 'cool', 'approved', 'match', 'm', 'cool');
+    $saved = ChatMind\Chat\Conversations::replies($cid, 'approved');
+    T::eq(null, $saved[0]['original'], 'unchanged drafts store no original');
+    T::eq('Hello! How are you doing today?', $saved[1]['original']);
+    $prompt = PromptBuilder::build(ctx(['approved' => $saved]));
+    T::contains('corrected before sending', $prompt[0]['content']);
+    T::contains('changed it to: yo whats up', $prompt[0]['content']);
+});
