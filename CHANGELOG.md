@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+- Soft glass redesign: frosted panels over ambient color, system blue accent, light mode by default
+- WhatsApp media sync (photos, videos, voice notes, stickers, documents) with inline playback and range requests
+- Profile pictures for synced chats
+- Sidebar and dashboard update by themselves when chats sync; attachments fill in while a chat is open
+- Deleting an account also unlinks WhatsApp and removes synced files
+- Live WhatsApp sync: connect by QR code (linked device), automatic history import, new messages streamed into their conversations, live transcript updates with notifications
+- Cross-conversation learning: a writing profile measured across all chats, approved replies shared between chats, and an optional AI personality read used in every prompt
+- Versioned database migrations (existing databases upgrade automatically)
+- Messages are ordered by timestamp, so out-of-order synced history displays correctly
+- Instagram and Facebook Messenger imports (`message_N.json`, or a zipped thread), with Meta's double-encoded text repaired
+- Real book covers in the persona picker (self-hosted, with typographic fallback)
+
 ## 2.0.0: complete rewrite
 
 ### Added
