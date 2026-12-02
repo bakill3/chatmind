@@ -161,8 +161,12 @@ class Session {
         await this.state('error', { error: 'qr_expired' });
         return;
       }
-      // 428 before the first QR: this browser profile was refused, try the other one.
-      if (!this.opened && this.qrCount === 0 && code === 428) this.browserIdx++;
+      // 428 before the first QR is usually transient. Retry the Desktop profile a few times:
+      // WhatsApp only sends full history to desktop clients, the Chrome profile gets ~15 messages per chat.
+      if (!this.opened && this.qrCount === 0 && code === 428) {
+        this.desktopTries = (this.desktopTries ?? 0) + 1;
+        if (this.desktopTries >= 4) this.browserIdx++;
+      }
       const delay = code === DisconnectReason.restartRequired ? 200 : Math.min(30000, 1000 * 2 ** this.retry++);
       log(`user ${this.userId}: connection closed (${code ?? 'unknown'}), reconnecting in ${delay}ms`);
       setTimeout(() => { if (!this.stopped) this.start().catch((e) => log('restart failed', e.message)); }, delay);
