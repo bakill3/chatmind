@@ -10,6 +10,17 @@ declare(strict_types=1);
 putenv('DB_DRIVER=sqlite');
 putenv('DB_PATH=:memory:');
 putenv('LLM_BASE_URL=http://127.0.0.1:9/v1');
+// Media tests write files: keep them out of the real storage/ folder.
+$testStorage = sys_get_temp_dir() . '/chatmind-tests-' . getmypid();
+@mkdir($testStorage, 0775, true);
+putenv('CM_STORAGE_DIR=' . $testStorage);
+register_shutdown_function(static function () use ($testStorage): void {
+    $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($testStorage, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST);
+    foreach ($it as $f) {
+        $f->isDir() ? @rmdir($f->getPathname()) : @unlink($f->getPathname());
+    }
+    @rmdir($testStorage);
+});
 require dirname(__DIR__) . '/app/bootstrap.php';
 
 final class T

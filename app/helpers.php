@@ -96,6 +96,17 @@ function compact_number(int|float $n): string
     return number_format($n);
 }
 
+/** 1536 -> "1.5 KB" */
+function human_bytes(int $bytes): string
+{
+    if ($bytes <= 0) {
+        return '';
+    }
+    $units = ['B', 'KB', 'MB', 'GB'];
+    $i = min(3, (int) floor(log($bytes, 1024)));
+    return round($bytes / (1024 ** $i), $i ? 1 : 0) . ' ' . $units[$i];
+}
+
 /** Format seconds as "3m", "1h 20m", "2d". */
 function human_duration(?float $seconds): string
 {
