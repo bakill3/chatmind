@@ -29,6 +29,17 @@ services:
     #           count: all
     #           capabilities: [gpu]
 
+  # WhatsApp live sync (Connect WhatsApp in the app). Remove this service to disable it.
+  whatsapp-bridge:
+    build: ./bridge/whatsapp
+    environment:
+      CHATMIND_URL: http://chatmind
+    volumes:
+      - chatmind-data:/app/storage
+    depends_on:
+      - chatmind
+    restart: unless-stopped
+
   # One-shot helper that pulls the model, then exits.
   model-pull:
     image: ollama/ollama:latest

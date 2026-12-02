@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 /*
  * ChatMind CLI
- *   php bin/chatmind serve [host:port]   Start the dev server (default 127.0.0.1:8000)
+ *   php bin/chatmind serve [host:port]   Start ChatMind + WhatsApp live sync (default 127.0.0.1:8000)
+ *   php bin/chatmind bridge [url]        Run only the WhatsApp bridge (Apache / Docker setups)
  *   php bin/chatmind doctor              Check PHP extensions, storage, database and the LLM
  *   php bin/chatmind migrate             Create the database schema if missing
  */
@@ -13,7 +14,55 @@ require dirname(__DIR__) . '/app/bootstrap.php';
 
 use ChatMind\Config;
 use ChatMind\Database;
+use ChatMind\Http\Bridge;
 use ChatMind\Llm\Client;
+
+/** Is a command available on PATH? */
+function hasCommand(string $cmd): bool
+{
+    $probe = PHP_OS_FAMILY === 'Windows' ? "where {$cmd} 2>NUL" : "command -v {$cmd} 2>/dev/null";
+    return trim((string) shell_exec($probe)) !== '';
+}
+
+/** Install the bridge's npm dependencies on first run. */
+function ensureBridgeDeps(callable $warn): bool
+{
+    $dir = CM_ROOT . '/bridge/whatsapp';
+    if (!hasCommand('node')) {
+        $warn('Node.js 20+ not found: WhatsApp live sync is disabled (everything else works).');
+        return false;
+    }
+    if (!is_dir($dir . '/node_modules/baileys')) {
+        fwrite(STDOUT, "  Installing the WhatsApp bridge (first run only)…\n");
+        $cd = PHP_OS_FAMILY === 'Windows' ? 'cd /d ' : 'cd ';
+        $cmd = $cd . escapeshellarg($dir) . ' && npm install --omit=dev --no-audit --no-fund --loglevel=error';
+        passthru($cmd, $code);
+        if ($code !== 0) {
+            $warn('Could not install the WhatsApp bridge (npm install failed). Live sync is disabled.');
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Start the bridge in the background, logging to storage/logs/bridge.log. @return resource|null */
+function startBridge(string $url, callable $warn)
+{
+    if (!ensureBridgeDeps($warn)) {
+        return null;
+    }
+    @mkdir(CM_ROOT . '/storage/logs', 0775, true);
+    $log = CM_ROOT . '/storage/logs/bridge.log';
+    $env = array_merge(getenv(), ['CHATMIND_URL' => $url]);
+    $proc = proc_open(
+        ['node', CM_ROOT . '/bridge/whatsapp/index.mjs'],
+        [0 => ['pipe', 'r'], 1 => ['file', $log, 'a'], 2 => ['file', $log, 'a']],
+        $pipes,
+        CM_ROOT,
+        $env
+    );
+    return is_resource($proc) ? $proc : null;
+}
 
 $cmd = $argv[1] ?? 'help';
 $ok = static fn (string $m) => fwrite(STDOUT, "  \033[32m✔\033[0m {$m}\n");
@@ -24,9 +73,26 @@ switch ($cmd) {
     case 'serve':
         $addr = $argv[2] ?? '127.0.0.1:8000';
         Database::pdo();
-        fwrite(STDOUT, "\n  \033[1mChatMind\033[0m running at \033[36mhttp://{$addr}\033[0m  (Ctrl+C to stop)\n\n");
+        Bridge::key(); // make sure the bridge can authenticate
+        $bridge = in_array('--no-bridge', $argv, true) ? null : startBridge("http://{$addr}", $warn);
+        fwrite(STDOUT, "\n  \033[1mChatMind\033[0m running at \033[36mhttp://{$addr}\033[0m  (Ctrl+C to stop)\n");
+        fwrite(STDOUT, $bridge ? "  WhatsApp live sync: on (log: storage/logs/bridge.log)\n\n" : "\n");
         $public = CM_ROOT . '/public';
         passthru(escapeshellarg(PHP_BINARY) . ' -S ' . escapeshellarg($addr) . ' -t ' . escapeshellarg($public) . ' ' . escapeshellarg($public . '/index.php'), $code);
+        if ($bridge) {
+            proc_terminate($bridge);
+        }
+        exit($code);
+
+    case 'bridge':
+        // Run the WhatsApp bridge in the foreground (e.g. when ChatMind runs under Apache).
+        Bridge::key();
+        $url = $argv[2] ?? 'http://127.0.0.1:8000';
+        if (!ensureBridgeDeps($warn)) {
+            exit(1);
+        }
+        putenv('CHATMIND_URL=' . $url);
+        passthru('node ' . escapeshellarg(CM_ROOT . '/bridge/whatsapp/index.mjs'), $code);
         exit($code);
 
     case 'migrate':
@@ -44,6 +110,7 @@ switch ($cmd) {
         $driverExt = Config::get('DB_DRIVER') === 'mysql' ? 'pdo_mysql' : 'pdo_sqlite';
         extension_loaded($driverExt) ? $ok("ext-{$driverExt}") : ($bad("ext-{$driverExt} missing") || $failed = true);
         extension_loaded('zip') ? $ok('ext-zip (WhatsApp .zip imports)') : $warn('ext-zip missing: .zip imports disabled, .txt still works');
+        hasCommand('node') ? $ok('Node.js found (WhatsApp live sync)') : $warn('Node.js 20+ not found: WhatsApp live sync disabled, everything else works');
         extension_loaded('intl') ? $ok('ext-intl (localized dates, name matching)') : $warn('ext-intl missing: falls back to English dates');
         is_writable(CM_ROOT . '/storage') ? $ok('storage/ is writable') : ($bad('storage/ is not writable') || $failed = true);
         try {
@@ -73,7 +140,8 @@ switch ($cmd) {
 
   ChatMind CLI
 
-    php bin/chatmind serve [host:port]   Start the dev server (default 127.0.0.1:8000)
+    php bin/chatmind serve [host:port]   Start ChatMind + WhatsApp live sync (default 127.0.0.1:8000)
+    php bin/chatmind bridge [url]        Run only the WhatsApp bridge (Apache / Docker setups)
     php bin/chatmind doctor              Check your environment
     php bin/chatmind migrate             Create the database schema
 

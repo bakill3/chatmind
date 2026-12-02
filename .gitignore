@@ -28,3 +28,13 @@ Thumbs.db
 *.swp
 .vscode/
 .idea/
+
+# Live bridge runtime (secret key, heartbeats, WhatsApp linked-device session)
+/storage/bridge.key
+/storage/*.alive
+/storage/whatsapp/
+/bridge/*/node_modules/
+
+# Synced media and profile pictures
+/storage/media/
+/storage/avatars/
