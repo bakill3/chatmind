@@ -77,7 +77,7 @@ final class StyleLab
                 'history' => array_slice($before, -200), 'approved' => [], 'approved_elsewhere' => [],
                 'incoming' => '', 'intent' => '', 'tone' => 'match', 'length' => 'match', 'allow_swear' => true, 'personas' => [],
             ]);
-            $draft = PromptBuilder::polish(PromptBuilder::cleanReply($client->complete($prompt, ['temperature' => 0.7]), $me), $fp);
+            $draft = PromptBuilder::polish(PromptBuilder::cleanReply($client->complete($prompt, ['temperature' => 0.7, 'think' => false]), $me), $fp);
             $cases[] = [
                 'them' => $lastThem,
                 'real' => $t['me'],

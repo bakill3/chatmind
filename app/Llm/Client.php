@@ -138,7 +138,23 @@ final class Client
             'temperature' => (float) ($options['temperature'] ?? 0.8),
             'max_tokens' => (int) ($options['max_tokens'] ?? Config::int('LLM_MAX_TOKENS', 1500)),
             'stream' => $stream,
-        ] + (isset($options['json']) ? ['response_format' => ['type' => 'json_object']] : []);
+        ] + (isset($options['json']) ? ['response_format' => ['type' => 'json_object']] : [])
+          + (($options['think'] ?? true) === false && $this->canSkipThinking() ? ['reasoning_effort' => 'none'] : []);
+    }
+
+    /**
+     * Reasoning models (qwen3, deepseek-r1...) think for hundreds of tokens before a
+     * one-line chat reply: 15-30s of waiting for nothing. Ollama turns that off with
+     * reasoning_effort "none". Other servers may reject the field, so it is only sent
+     * to Ollama unless LLM_NO_THINK=1 (or 0 to never send it).
+     */
+    private function canSkipThinking(): bool
+    {
+        $flag = Config::get('LLM_NO_THINK');
+        if ($flag !== null && $flag !== '') {
+            return in_array(strtolower((string) $flag), ['1', 'true', 'yes', 'on'], true);
+        }
+        return str_contains($this->baseUrl, ':11434') || stripos($this->baseUrl, 'ollama') !== false;
     }
 
     private function curlOptions(?array $payload, ?int $timeout = null): array
