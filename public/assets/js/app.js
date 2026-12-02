@@ -909,4 +909,64 @@
     r = Math.min(r, h);
     return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
   }
+  // ---------------------------------------------------------------- blind test (Spot the real one)
+  const lab = $('[data-lab]');
+  if (lab) {
+    let track = 'open';
+    let current = null;
+    const runSel = $('[data-lab-run]', lab);
+    const scoreEl = $('[data-lab-score]', lab);
+    const contextEl = $('[data-lab-context]', lab);
+    const opts = $$('.lab-option', lab);
+    const nextBtn = $('[data-lab-next]', lab);
+    const showScore = (s) => {
+      const decided = s.judged - s.unsure;
+      scoreEl.textContent = decided
+        ? t('lab_score', { right: s.right, decided, pct: Math.round(100 * s.accuracy.mean), lo: Math.round(100 * s.accuracy.lo), hi: Math.round(100 * s.accuracy.hi) })
+        : t('lab_none');
+    };
+    const bubble = (m) => `<div class="msg ${m.mine ? 'me' : 'them'}"><div class="bubble">${esc(m.text).replace(/\n/g, '<br>')}</div></div>`;
+    async function load() {
+      opts.forEach((o) => { o.classList.remove('is-real', 'is-draft', 'is-picked'); o.disabled = false; });
+      nextBtn.hidden = true;
+      const d = await api(`/api/lab/next?run=${encodeURIComponent(runSel.value)}&track=${track}`);
+      showScore(d.score);
+      if (d.done) {
+        current = null;
+        contextEl.innerHTML = `<p class="muted">${esc(t('lab_done'))}</p>`;
+        opts.forEach((o) => { o.disabled = true; });
+        return;
+      }
+      current = d.case;
+      contextEl.innerHTML = d.context.map(bubble).join('') + bubble({ mine: false, text: d.them });
+      $('[data-lab-a]', lab).textContent = d.a;
+      $('[data-lab-b]', lab).textContent = d.b;
+    }
+    $$('[data-lab-pick]', lab).forEach((btn) => btn.addEventListener('click', async () => {
+      if (!current) return;
+      const pick = btn.dataset.labPick;
+      const d = await api('/api/lab/judge', { method: 'POST', body: { case: current, pick } }).catch((e) => { toast(e.message, 'error'); return null; });
+      if (!d) return;
+      current = null;
+      opts.forEach((o) => {
+        o.disabled = true;
+        o.classList.add(o.dataset.labPick === d.real_side ? 'is-real' : 'is-draft');
+        if (o.dataset.labPick === pick) o.classList.add('is-picked');
+      });
+      const msg = d.choice === 'real' ? t('lab_right') : d.choice === 'draft' ? t('lab_wrong') : t('lab_unsure', { side: d.real_side.toUpperCase() });
+      toast(msg, d.choice === 'draft' ? 'error' : 'ok');
+      showScore(d.score);
+      nextBtn.hidden = false;
+      nextBtn.focus();
+    }));
+    nextBtn.addEventListener('click', () => load().catch((e) => toast(e.message, 'error')));
+    runSel.addEventListener('change', () => load().catch((e) => toast(e.message, 'error')));
+    $$('[data-lab-track]', lab).forEach((b) => b.addEventListener('click', () => {
+      track = b.dataset.labTrack;
+      $$('[data-lab-track]', lab).forEach((x) => x.classList.toggle('is-on', x === b));
+      load().catch((e) => toast(e.message, 'error'));
+    }));
+    load().catch((e) => toast(e.message, 'error'));
+  }
+
 })();

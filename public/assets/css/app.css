@@ -912,3 +912,24 @@ video.msg-media { margin: -3px -8px 5px; }
   .tabs { overflow-x: auto; max-width: calc(100% - 28px); }
   .auth-card { padding: 26px 20px; }
 }
+
+/* ---------------------------------------------------------------- blind test */
+.lab-bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.lab-pick { min-width: 240px; flex: 1; }
+.lab-score { margin-bottom: 10px; min-height: 1.4em; }
+.lab-context { max-height: 300px; overflow: auto; padding: 4px 0 8px; }
+.lab-q { font-weight: 650; margin: 12px 0 10px; }
+.lab-options { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.lab-option { display: flex; gap: 12px; align-items: flex-start; text-align: left; white-space: pre-wrap; padding: 14px 16px; border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--surface-2); color: inherit; font: inherit; cursor: pointer; transition: border-color .15s, background .15s, transform .1s; min-height: 64px; }
+.lab-option:hover:not(:disabled) { border-color: var(--accent); }
+.lab-option:active:not(:disabled) { transform: scale(.99); }
+.lab-option:disabled { cursor: default; }
+.lab-option.is-real { border-color: #34c759; background: color-mix(in srgb, #34c759 12%, var(--surface-2)); }
+.lab-option.is-draft { opacity: .7; }
+.lab-option.is-picked { box-shadow: 0 0 0 2px var(--accent); }
+.lab-letter { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--surface-3); font-weight: 700; font-size: 13px; }
+.lab-actions { display: flex; justify-content: space-between; gap: 8px; margin: 12px 0 6px; }
+.lab-table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.lab-table th, .lab-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+.lab-cmd { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 13px; overflow-x: auto; }
+@media (max-width: 720px) { .lab-options { grid-template-columns: 1fr; } }
