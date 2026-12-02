@@ -1,0 +1,279 @@
+<?php
+declare(strict_types=1);
+
+namespace ChatMind\Lab;
+
+use ChatMind\Chat\Analyzer;
+use ChatMind\Chat\Drafter;
+use ChatMind\Chat\Profile;
+use ChatMind\Chat\PromptBuilder;
+use ChatMind\Database;
+use ChatMind\Llm\Client;
+
+/**
+ * Runs one pipeline variant over a frozen dataset, scores every draft and stores
+ * the run so that variants can be compared case by case and judged blind.
+ *
+ * Two tracks per case:
+ *   open    the draft must decide what to say: measures behaviour + style
+ *   intent  the draft gets a neutral description of what was actually said:
+ *           content is held fixed, so differences are style
+ *
+ * Headline metric: judge AUC between the real replies and the drafts for the same
+ * messages. 0.5 = the judge cannot tell them apart. Lower is better.
+ */
+final class Runner
+{
+    public const VARIANTS = ['naive', 'full', 'no-retrieval', 'no-habits', 'no-polish', 'no-retry'];
+
+    /** Words and phrases chat models overuse; flagged only if the user rarely writes them. */
+    private const AI_TELLS = [
+        'let me know', 'sounds great', 'sounds good!', 'absolutely', "i'd love to", 'i hope', 'feel free', 'no worries!',
+        'of course!', 'how about you', 'what about you', 'glad to hear', 'that sounds', 'definitely!', '—', 'just checking',
+        'com certeza', 'espero que', 'fico feliz', 'parece ótimo', 'não hesites', 'claro!', 'e tu?',
+    ];
+
+    public static function run(int $userId, array $data, string $variant, Client $client, array $opt = [], ?callable $log = null): array
+    {
+        $log ??= static fn () => null;
+        $chats = Dataset::chats($userId);
+        $judge = self::judge($data);
+        $globalFp = Profile::measure($userId, $data['cutoff'])['fingerprint'];
+        $tracks = $opt['tracks'] ?? ['open', 'intent'];
+        $ablate = str_starts_with($variant, 'no-') ? [substr($variant, 3)] : [];
+        $seed = (int) ($opt['seed'] ?? 7);
+
+        $pdo = Database::pdo();
+        $pdo->prepare('INSERT INTO eval_runs (user_id, dataset, variant, model, config_json, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([$userId, $data['name'], $variant, $client->model(), json_encode(['tracks' => $tracks, 'seed' => $seed, 'cutoff' => $data['cutoff'], 'temperature' => 0.8]), Database::now()]);
+        $runId = (int) $pdo->lastInsertId();
+        $insert = $pdo->prepare('INSERT INTO eval_cases (run_id, conversation_id, message_id, track, stratum, them, real_reply, draft, context_json, metrics_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $mineRate = self::tellRates($data['train']['mine']);
+
+        $i = 0;
+        foreach ($data['cases'] as $c) {
+            $i++;
+            $chat = $chats[$c['conv']] ?? null;
+            if ($chat === null) {
+                continue; // conversation deleted since the dataset was frozen
+            }
+            $before = Dataset::before($chat['msgs'], (int) $c['message_id']);
+            $me = $chat['me'];
+            foreach ($tracks as $track) {
+                $intent = '';
+                if ($track === 'intent') {
+                    if (($c['intent'] ?? '') === '' || ($c['intent_leak'] ?? 1) > 0.5) {
+                        continue;
+                    }
+                    $intent = $c['intent'];
+                }
+                $log("{$variant} {$track} {$i}/" . count($data['cases']));
+                $t0 = microtime(true);
+                $attempts = 1;
+                try {
+                    if ($variant === 'naive') {
+                        $prompt = Dataset::naivePrompt($before, $me);
+                        if ($intent !== '') {
+                            $prompt[1]['content'] .= "\nWhat you want to say: {$intent}";
+                        }
+                        $draft = PromptBuilder::cleanReply($client->complete($prompt, ['temperature' => 0.8, 'think' => false, 'max_tokens' => 120, 'seed' => $seed]), $me);
+                    } else {
+                        $d = Drafter::prepare([
+                            'me' => $me,
+                            'others' => array_values(array_filter($chat['participants'], static fn ($n) => $n !== $me)),
+                            'all' => $before,
+                            'intent' => $intent,
+                            'chat_fp' => Analyzer::fingerprint(Analyzer::analyze($before), $me),
+                            'global_fp' => $globalFp,
+                            'ablate' => $ablate,
+                        ]);
+                        $out = Drafter::write($client, $d, 0.8, null, null, ['seed' => $seed]);
+                        $draft = $out['reply'];
+                        $attempts = $out['attempts'];
+                    }
+                } catch (\RuntimeException $e) {
+                    $draft = '';
+                }
+                $context = array_slice(array_values(array_filter($before, static fn ($m) => $m['kind'] === 'text')), -6);
+                $m = self::metrics($judge, $draft, $c['real'], $c['them'], $intent, $context, $mineRate);
+                $m += ['latency_ms' => (int) round(1000 * (microtime(true) - $t0)), 'attempts' => $attempts];
+                $insert->execute([
+                    $runId, $c['conv'], $c['message_id'], $track, $c['stratum'], $c['them'], $c['real'], $draft,
+                    json_encode(array_map(static fn ($x) => ['sender' => $x['sender'], 'mine' => $x['sender'] === $me, 'body' => $x['body']], $context), JSON_UNESCAPED_UNICODE),
+                    json_encode($m),
+                ]);
+            }
+        }
+
+        $summary = self::summarize($runId);
+        $summary['judge'] = self::validity($judge, $data, $chats);
+        $pdo->prepare('UPDATE eval_runs SET summary_json = ? WHERE id = ?')->execute([json_encode($summary), $runId]);
+        return ['run_id' => $runId] + $summary;
+    }
+
+    /** Train the authorship judge on pre-cutoff data only. */
+    public static function judge(array $data): Judge
+    {
+        $mine = $data['train']['mine'];
+        $others = $data['train']['others'];
+        $naive = array_values(array_filter($data['train']['naive'], static fn ($t) => $t !== ''));
+        $nm = max(1, count($mine));
+        $samples = [];
+        foreach ($mine as $t) {
+            $samples[] = [$t, 1, 1.0];
+        }
+        $wo = $naive ? 0.6 : 1.0;
+        foreach ($others as $t) {
+            $samples[] = [$t, 0, $wo * $nm / max(1, count($others))];
+        }
+        foreach ($naive as $t) {
+            $samples[] = [$t, 0, 0.4 * $nm / count($naive)];
+        }
+        return Judge::train($samples, 11);
+    }
+
+    /** Per-case metrics. Higher p_draft is better, everything else is an error rate. */
+    public static function metrics(Judge $judge, string $draft, string $real, string $them, string $intent, array $context, array $mineRate): array
+    {
+        $lines = static fn (string $s) => substr_count(trim($s), "\n") + 1;
+        $known = mb_strtolower(implode(' ', array_column($context, 'body')) . ' ' . $them . ' ' . $intent);
+        preg_match_all('/\b\d{1,4}(?:[:h.]\d{2})?\b|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|segunda|terça|quarta|quinta|sexta|sábado|domingo)\b/iu', $draft, $sp);
+        $unsupported = array_values(array_filter($sp[0], static fn ($s) => !str_contains($known, mb_strtolower($s))));
+        $lower = mb_strtolower($draft);
+        $tells = array_values(array_filter(array_keys($mineRate), static fn ($p) => $mineRate[$p] < 0.002 && str_contains($lower, $p)));
+        return [
+            'p_draft' => $draft === '' ? 0.0 : round($judge->prob($draft), 4),
+            'p_real' => round($judge->prob($real), 4),
+            'len_err' => round(abs(log((mb_strlen($draft) + 1) / (mb_strlen($real) + 1))), 3),
+            'lines_match' => $lines($draft) === $lines($real) ? 1 : 0,
+            'echo' => PromptBuilder::echoes($draft, $them) ? 1 : 0,
+            'unsupported' => $unsupported ? 1 : 0,
+            'ai_tells' => $tells ? 1 : 0,
+            'empty' => $draft === '' ? 1 : 0,
+        ];
+    }
+
+    public static function summarize(int $runId): array
+    {
+        $rows = self::cases($runId);
+        $out = ['cases' => count($rows)];
+        foreach (['all' => null, 'open' => 'open', 'intent' => 'intent'] as $label => $track) {
+            $rs = array_values(array_filter($rows, static fn ($r) => $track === null || $r['track'] === $track));
+            if (!$rs) {
+                continue;
+            }
+            $pr = array_map(static fn ($r) => (float) $r['m']['p_real'], $rs);
+            $pd = array_map(static fn ($r) => (float) $r['m']['p_draft'], $rs);
+            // A draft "passes" if the judge rates it at least as human as the median real reply.
+            $tau = Stats::median($pr);
+            $col = static fn (string $k) => array_map(static fn ($r) => (float) $r['m'][$k], $rs);
+            $s = [
+                'n' => count($rs),
+                'auc' => Stats::pairedAuc($pr, $pd),
+                'pass' => Stats::mean(array_map(static fn ($p) => $p >= $tau ? 1.0 : 0.0, $pd)),
+                'p_draft' => Stats::mean($pd),
+                'p_real' => Stats::mean($pr),
+                'len_err' => Stats::mean($col('len_err')),
+                'lines_match' => Stats::mean($col('lines_match')),
+                'echo' => Stats::mean($col('echo')),
+                'unsupported' => Stats::mean($col('unsupported')),
+                'ai_tells' => Stats::mean($col('ai_tells')),
+                'latency_ms' => Stats::median($col('latency_ms')),
+            ];
+            foreach (['thin', 'rich'] as $st) {
+                $sub = array_values(array_filter($rs, static fn ($r) => $r['stratum'] === $st));
+                if (count($sub) >= 5) {
+                    $s['auc_' . $st] = Stats::pairedAuc(array_map(static fn ($r) => (float) $r['m']['p_real'], $sub), array_map(static fn ($r) => (float) $r['m']['p_draft'], $sub));
+                }
+            }
+            $out[$label] = $s;
+        }
+        return $out;
+    }
+
+    /**
+     * Compare two runs on the cases they share. A difference counts only if its
+     * 95% interval excludes zero.
+     */
+    public static function compare(int $a, int $b): array
+    {
+        $ra = [];
+        foreach (self::cases($a) as $r) {
+            $ra[$r['message_id'] . '|' . $r['track']] = $r;
+        }
+        $pa = $pb = $pa2 = $pb2 = $la = $lb = [];
+        foreach (self::cases($b) as $r) {
+            $k = $r['message_id'] . '|' . $r['track'];
+            if (!isset($ra[$k])) {
+                continue;
+            }
+            $pa[] = (float) $ra[$k]['m']['p_draft'];
+            $pb[] = (float) $r['m']['p_draft'];
+            $la[] = (float) $ra[$k]['m']['len_err'];
+            $lb[] = (float) $r['m']['len_err'];
+            $pa2[] = (float) $ra[$k]['m']['p_real'];
+        }
+        return [
+            'shared' => count($pa),
+            'p_draft_diff' => Stats::pairedDiff($pa, $pb),
+            'len_err_diff' => Stats::pairedDiff($la, $lb),
+            'auc_a' => Stats::pairedAuc($pa2, $pa),
+            'auc_b' => Stats::pairedAuc($pa2, $pb),
+        ];
+    }
+
+    /** Human blind judgments for a run: accuracy at spotting the real reply. */
+    public static function human(int $runId): array
+    {
+        $stmt = Database::pdo()->prepare('SELECT j.choice, j.correct, c.track FROM eval_judgments j JOIN eval_cases c ON c.id = j.case_id WHERE c.run_id = ?');
+        $stmt->execute([$runId]);
+        $rows = $stmt->fetchAll();
+        $decided = array_values(array_filter($rows, static fn ($r) => $r['correct'] !== null));
+        $right = count(array_filter($decided, static fn ($r) => (int) $r['correct'] === 1));
+        return [
+            'judged' => count($rows),
+            'unsure' => count($rows) - count($decided),
+            'accuracy' => Stats::wilson($right, count($decided)),
+        ];
+    }
+
+    /** @return list<array> cases of a run with decoded metrics */
+    public static function cases(int $runId): array
+    {
+        $stmt = Database::pdo()->prepare('SELECT * FROM eval_cases WHERE run_id = ? ORDER BY id');
+        $stmt->execute([$runId]);
+        return array_map(static fn ($r) => $r + ['m' => json_decode($r['metrics_json'], true)], $stmt->fetchAll());
+    }
+
+    /**
+     * How trustworthy is the judge? AUC on messages it never saw: the user's real
+     * test replies against other people's messages sent after the cutoff.
+     */
+    private static function validity(Judge $judge, array $data, array $chats): array
+    {
+        $real = array_map(static fn ($c) => $judge->prob($c['real']), $data['cases']);
+        $others = [];
+        foreach ($chats as $c) {
+            foreach (Dataset::bursts($c['msgs'], $c['me']) as $t) {
+                if (!$t['mine'] && $t['at'] >= $data['cutoff'] && mb_strlen($t['text']) <= 300) {
+                    $others[] = $t['text'];
+                }
+            }
+        }
+        mt_srand(5);
+        shuffle($others);
+        $po = array_map(static fn ($t) => $judge->prob($t), array_slice($others, 0, 1500));
+        return ['auc_vs_other_people' => round(Stats::auc($real, $po), 3), 'held_out_others' => count($po)];
+    }
+
+    /** @return array<string,float> how often the user writes each AI-tell phrase */
+    private static function tellRates(array $mine): array
+    {
+        $n = max(1, count($mine));
+        $rates = [];
+        foreach (self::AI_TELLS as $p) {
+            $rates[$p] = count(array_filter($mine, static fn ($t) => str_contains(mb_strtolower($t), $p))) / $n;
+        }
+        return $rates;
+    }
+}

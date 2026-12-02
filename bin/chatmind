@@ -8,6 +8,7 @@ declare(strict_types=1);
  *   php bin/chatmind bridge [url]        Run only the WhatsApp bridge (Apache / Docker setups)
  *   php bin/chatmind doctor              Check PHP extensions, storage, database and the LLM
  *   php bin/chatmind migrate             Create the database schema if missing
+ *   php bin/chatmind eval [variant]      Benchmark reply quality (see docs/evaluation.md)
  */
 
 require dirname(__DIR__) . '/app/bootstrap.php';
@@ -15,6 +16,8 @@ require dirname(__DIR__) . '/app/bootstrap.php';
 use ChatMind\Config;
 use ChatMind\Database;
 use ChatMind\Http\Bridge;
+use ChatMind\Lab\Dataset;
+use ChatMind\Lab\Runner;
 use ChatMind\Llm\Client;
 
 /** Load a conversation by id for CLI tools (admin access, any user). */
@@ -109,20 +112,89 @@ switch ($cmd) {
         passthru('node ' . escapeshellarg(CM_ROOT . '/bridge/whatsapp/index.mjs'), $code);
         exit($code);
 
-    case 'style-test':
-        // php bin/chatmind style-test <conversation id> [cases] [model]
-        $c = findConversation((int) ($argv[2] ?? 0));
-        $client = new Client($argv[4] ?? null);
-        $all = ChatMind\Chat\Conversations::allMessages($c['id']);
-        $others = array_values(array_filter($c['participants'], static fn ($n) => $n !== $c['me']));
-        fwrite(STDOUT, "\n  Style test: \"{$c['title']}\" as {$c['me']}, model {$client->model()}\n\n");
-        $r = ChatMind\Chat\StyleLab::test($all, (string) $c['me'], $others, $client, max(1, (int) ($argv[3] ?? 10)));
-        foreach ($r['cases'] as $case) {
-            fwrite(STDOUT, '  them:  ' . mb_substr(str_replace("\n", ' / ', $case['them']), 0, 90) . "\n");
-            fwrite(STDOUT, '  real:  ' . mb_substr(str_replace("\n", ' / ', $case['real']), 0, 90) . "  ({$case['real_style']}%)\n");
-            fwrite(STDOUT, '  draft: ' . mb_substr(str_replace("\n", ' / ', $case['draft']), 0, 90) . "  ({$case['style']}%, overlap {$case['overlap']}%)\n\n");
+    case 'eval':
+        // php bin/chatmind eval [variant] [--model=x] [--n=120] [--seed=7] [--tracks=open,intent] [--user=id]
+        // php bin/chatmind eval compare <run a> <run b>
+        // php bin/chatmind eval list
+        $opt = [];
+        $pos = [];
+        foreach (array_slice($argv, 2) as $arg) {
+            if (preg_match('/^--([a-z]+)=(.*)$/', $arg, $m)) {
+                $opt[$m[1]] = $m[2];
+            } else {
+                $pos[] = $arg;
+            }
         }
-        fwrite(STDOUT, "  Average style score: drafts {$r['avg_style']}% vs your real replies {$r['avg_real_style']}%. Word overlap {$r['avg_overlap']}%.\n\n");
+        $pct = static fn (array $s, int $d = 1) => sprintf('%.' . $d . 'f [%.' . $d . 'f, %.' . $d . 'f]', 100 * $s['mean'], 100 * $s['lo'], 100 * $s['hi']);
+        $num = static fn (array $s) => sprintf('%.3f [%.3f, %.3f]', $s['mean'], $s['lo'], $s['hi']);
+        $out = static function (string $line = ''): void {
+            fwrite(STDOUT, $line . PHP_EOL);
+        };
+        if (($pos[0] ?? '') === 'list') {
+            foreach (Database::pdo()->query('SELECT id, variant, model, summary_json FROM eval_runs ORDER BY id') as $r) {
+                $s = json_decode((string) $r['summary_json'], true);
+                $h = Runner::human((int) $r['id']);
+                $out(sprintf(
+                    '  #%-3d %-13s %-12s auc %s  pass %s  human %s',
+                    $r['id'],
+                    $r['variant'],
+                    $r['model'],
+                    isset($s['all']) ? $num($s['all']['auc']) : '-',
+                    isset($s['all']) ? $pct($s['all']['pass'], 0) : '-',
+                    $h['judged'] ? $pct($h['accuracy'], 0) . " (n={$h['judged']})" : '-'
+                ));
+            }
+            exit(0);
+        }
+        if (($pos[0] ?? '') === 'compare') {
+            $c = Runner::compare((int) ($pos[1] ?? 0), (int) ($pos[2] ?? 0));
+            $out();
+            $out("  #{$pos[1]} vs #{$pos[2]} on {$c['shared']} shared cases (B - A, 95% CI)");
+            $out('  judge P(you) per draft: ' . $num($c['p_draft_diff']));
+            $out('  length error:           ' . $num($c['len_err_diff']));
+            $out('  judge AUC A: ' . $num($c['auc_a']) . '   B: ' . $num($c['auc_b']) . '   (0.5 = indistinguishable)');
+            $out();
+            exit(0);
+        }
+        $variant = $pos[0] ?? 'full';
+        if (!in_array($variant, Runner::VARIANTS, true)) {
+            fwrite(STDERR, '  Unknown variant. Use one of: ' . implode(', ', Runner::VARIANTS) . PHP_EOL);
+            exit(1);
+        }
+        $userId = (int) ($opt['user'] ?? Database::pdo()->query('SELECT user_id FROM conversations GROUP BY user_id ORDER BY COUNT(*) DESC LIMIT 1')->fetchColumn());
+        $seed = (int) ($opt['seed'] ?? 7);
+        $client = new Client($opt['model'] ?? null);
+        $progress = static function (string $m): void {
+            fwrite(STDOUT, "\r  " . str_pad($m, 60));
+        };
+        $data = Dataset::load($userId, (int) ($opt['n'] ?? 120), $seed, new Client($opt['helper'] ?? null), $progress);
+        $r = Runner::run($userId, $data, $variant, $client, ['seed' => $seed, 'tracks' => explode(',', $opt['tracks'] ?? 'open,intent')], $progress);
+        fwrite(STDOUT, "\r" . str_repeat(' ', 64) . "\r");
+        $out();
+        $out("  Run #{$r['run_id']}: {$variant} on {$client->model()}, dataset {$data['name']} (cutoff {$data['cutoff']})");
+        $out("  Judge check on unseen messages: AUC {$r['judge']['auc_vs_other_people']} you vs other people (1.0 = perfect)");
+        $out();
+        foreach (['open', 'intent'] as $t) {
+            if (!isset($r[$t])) {
+                continue;
+            }
+            $s = $r[$t];
+            $out("  [{$t}] n={$s['n']}");
+            $out('    judge AUC real vs draft  ' . $num($s['auc']) . '   lower is better, 0.5 = indistinguishable');
+            foreach (['thin', 'rich'] as $st) {
+                if (isset($s['auc_' . $st])) {
+                    $out("      {$st} chats              " . $num($s['auc_' . $st]));
+                }
+            }
+            $out('    drafts passing as you    ' . $pct($s['pass']) . '%   (real replies: 50 by construction)');
+            $out('    length error (log)       ' . $num($s['len_err']));
+            $out('    line count matches       ' . $pct($s['lines_match']) . '%');
+            $out('    echoes the message       ' . $pct($s['echo']) . '%');
+            $out('    unsupported specifics    ' . $pct($s['unsupported']) . '%');
+            $out('    AI-tell phrases          ' . $pct($s['ai_tells']) . '%');
+            $out('    median latency           ' . round($s['latency_ms']) . ' ms');
+            $out();
+        }
         exit(0);
 
     case 'export-dataset':
@@ -184,7 +256,7 @@ switch ($cmd) {
     php bin/chatmind serve [host:port]   Start ChatMind + WhatsApp live sync (default 127.0.0.1:8000)
     php bin/chatmind bridge [url]        Run only the WhatsApp bridge (Apache / Docker setups)
     php bin/chatmind doctor              Check your environment
-    php bin/chatmind style-test <id> [n]  Measure how close drafts are to your real replies
+    php bin/chatmind eval [variant]      Benchmark replies against your real ones (eval list, eval compare a b)
     php bin/chatmind export-dataset <id>  Export fine-tuning data (JSONL) for a conversation
     php bin/chatmind migrate             Create the database schema
 

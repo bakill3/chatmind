@@ -1,0 +1,45 @@
+<?php
+declare(strict_types=1);
+
+use ChatMind\Lab\Dataset;
+use ChatMind\Lab\Judge;
+use ChatMind\Lab\Stats;
+
+test('Lab: AUC, Wilson and bootstrap intervals behave', function () {
+    T::eq(1.0, Stats::auc([0.9, 0.8], [0.1, 0.2]));
+    T::eq(0.5, Stats::auc([0.5, 0.5], [0.5, 0.5]), 'ties count half');
+    T::eq(0.0, Stats::auc([0.1], [0.9]));
+    $w = Stats::wilson(50, 100);
+    T::ok($w['lo'] < 0.5 && $w['hi'] > 0.5 && $w['lo'] > 0.39, 'wilson 50/100 brackets 0.5');
+    $m = Stats::mean(array_fill(0, 50, 1.0) + array_fill(50, 50, 0.0));
+    T::ok(abs($m['mean'] - 0.5) < 1e-9 && $m['lo'] < 0.5 && $m['hi'] > 0.5);
+    T::eq($m, Stats::mean(array_fill(0, 50, 1.0) + array_fill(50, 50, 0.0)), 'seeded: same interval every time');
+    $d = Stats::pairedDiff([1, 1, 1, 1], [1, 1, 1, 1]);
+    T::ok(abs($d['mean']) < 1e-12);
+});
+
+test('Lab: the judge separates two writing styles it was trained on', function () {
+    $a = ['haha ok', 'ya bora', 'siga 😂', 'nah tou cansado', 'ahah fixe', 'ok ok', 'bora lá', 'ya ya'];
+    $b = ['Sounds great! Let me know.', 'Absolutely, I would love to.', 'Thank you so much!', 'Of course, see you then.'];
+    $samples = [];
+    foreach (array_merge($a, $a, $a) as $t) { $samples[] = [$t, 1, 1.0]; }
+    foreach (array_merge($b, $b, $b, $b, $b, $b) as $t) { $samples[] = [$t, 0, 1.0]; }
+    $j = Judge::train($samples, 3);
+    T::ok($j->prob('ahah ya bora') > 0.5, 'unseen text in style A');
+    T::ok($j->prob('That sounds great, thank you!') < 0.5, 'unseen text in style B');
+});
+
+test('Lab: bursts join double texts and remember what they answer', function () {
+    $m = static fn ($id, $s, $b, $at) => ['id' => $id, 'sender' => $s, 'body' => $b, 'kind' => 'text', 'sent_at' => $at];
+    $b = Dataset::bursts([
+        $m(1, 'Sam', 'hey', '2025-01-01 10:00:00'),
+        $m(2, 'Sam', 'free tonight?', '2025-01-01 10:00:05'),
+        $m(3, 'Me', 'ya', '2025-01-01 10:01:00'),
+        $m(4, 'Me', 'pizza?', '2025-01-01 10:01:04'),
+    ], 'Me');
+    T::eq(2, count($b));
+    T::eq("hey\nfree tonight?", $b[1]['prev']);
+    T::eq("ya\npizza?", $b[1]['text']);
+    T::eq(3, $b[1]['id']);
+    T::ok($b[1]['mine'] && !$b[0]['mine']);
+});

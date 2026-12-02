@@ -1,0 +1,262 @@
+<?php
+declare(strict_types=1);
+
+namespace ChatMind\Lab;
+
+use ChatMind\Chat\Media;
+use ChatMind\Chat\PromptBuilder;
+use ChatMind\Database;
+use ChatMind\Llm\Client;
+
+/**
+ * A frozen, leakage-safe benchmark built from the user's own history.
+ *
+ * Temporal split: the cutoff is the time of the user's reply at the (1 - test)
+ * quantile. Test cases are replies sent after it. Everything learned for the
+ * evaluation (judge, global profile) uses only messages sent before it, while
+ * each draft still sees the chat's history up to its own turn, exactly as it
+ * would have in real use.
+ *
+ * Cases are stratified into "thin" chats (under 40 messages before the cutoff,
+ * where the app has little to learn from) and "rich" chats, with a per-chat cap
+ * so one long conversation cannot dominate the score.
+ *
+ * The dataset is written to storage/lab/ and reused, so later runs are compared
+ * on identical cases even while live sync keeps adding messages.
+ */
+final class Dataset
+{
+    public const THIN = 40;
+
+    /** Load a frozen dataset, or build it on first use. */
+    public static function load(int $userId, int $n, int $seed, ?Client $helper, ?callable $log = null): array
+    {
+        $file = self::dir() . "/dataset-u{$userId}-n{$n}-s{$seed}.json";
+        if (is_file($file)) {
+            return json_decode((string) file_get_contents($file), true);
+        }
+        $log ??= static fn () => null;
+        $chats = self::chats($userId);
+        $turns = [];
+        foreach ($chats as $cid => $c) {
+            foreach (self::bursts($c['msgs'], $c['me']) as $t) {
+                if ($t['mine'] && $t['prev'] !== null && $t['at'] !== '' && mb_strlen($t['text']) <= 300) {
+                    $turns[] = ['conv' => $cid, 'message_id' => $t['id'], 'at' => $t['at'], 'them' => $t['prev'], 'real' => $t['text']];
+                }
+            }
+        }
+        if (count($turns) < 20) {
+            throw new \RuntimeException('Not enough replies to build a benchmark (need at least 20).');
+        }
+        $times = array_column($turns, 'at');
+        sort($times);
+        $cutoff = $times[(int) floor(0.85 * (count($times) - 1))];
+
+        // Stratify and cap per chat.
+        $before = [];
+        foreach ($chats as $cid => $c) {
+            $before[$cid] = count(array_filter($c['msgs'], static fn ($m) => (string) $m['sent_at'] < $cutoff));
+        }
+        $pool = ['thin' => [], 'rich' => []];
+        foreach ($turns as $t) {
+            if ($t['at'] >= $cutoff) {
+                $t['stratum'] = $before[$t['conv']] < self::THIN ? 'thin' : 'rich';
+                $pool[$t['stratum']][] = $t;
+            }
+        }
+        mt_srand($seed);
+        $cap = max(3, (int) ceil($n * 0.12));
+        $cases = [];
+        $perChat = [];
+        foreach (['thin' => intdiv($n, 2), 'rich' => $n] as $stratum => $want) {
+            $p = $pool[$stratum];
+            for ($i = count($p) - 1; $i > 0; $i--) {
+                $k = mt_rand(0, $i);
+                [$p[$i], $p[$k]] = [$p[$k], $p[$i]];
+            }
+            foreach ($p as $t) {
+                if (count($cases) >= $n || count(array_filter($cases, static fn ($c) => $c['stratum'] === $stratum)) >= $want) {
+                    break;
+                }
+                if (($perChat[$t['conv']] ?? 0) >= $cap) {
+                    continue;
+                }
+                $perChat[$t['conv']] = ($perChat[$t['conv']] ?? 0) + 1;
+                $cases[] = $t;
+            }
+        }
+
+        // Judge training data: whole turns before the cutoff.
+        $mine = $others = $contexts = [];
+        foreach ($chats as $cid => $c) {
+            foreach (self::bursts($c['msgs'], $c['me']) as $t) {
+                if ($t['at'] === '' || $t['at'] >= $cutoff || mb_strlen($t['text']) > 300) {
+                    continue;
+                }
+                if ($t['mine']) {
+                    $mine[] = $t['text'];
+                    if ($t['prev'] !== null) {
+                        $contexts[] = ['conv' => $cid, 'message_id' => $t['id']];
+                    }
+                } else {
+                    $others[] = $t['text'];
+                }
+            }
+        }
+        $mine = self::sample($mine, 6000, $seed);
+        $others = self::sample($others, 6000, $seed + 1);
+
+        $data = [
+            'name' => "u{$userId}-n{$n}-s{$seed}",
+            'user_id' => $userId,
+            'created_at' => Database::now(),
+            'cutoff' => $cutoff,
+            'cases' => $cases,
+            'train' => ['mine' => $mine, 'others' => $others, 'naive' => []],
+        ];
+
+        if ($helper) {
+            // Intent summaries for the "same meaning" track, and naive drafts as judge negatives.
+            foreach ($data['cases'] as $i => $c) {
+                $log('intent ' . ($i + 1) . '/' . count($data['cases']));
+                $data['cases'][$i] += self::intent($helper, $c['real']);
+            }
+            foreach (self::sample($contexts, 400, $seed + 2) as $i => $ctx) {
+                $log('naive negative ' . ($i + 1) . '/400');
+                $chat = $chats[$ctx['conv']];
+                $before = self::before($chat['msgs'], $ctx['message_id']);
+                $data['train']['naive'][] = self::naive($helper, $before, $chat['me'], $i);
+            }
+        }
+        @mkdir(self::dir(), 0700, true);
+        file_put_contents($file, json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+        return $data;
+    }
+
+    /** @return array<int, array{me:string, title:string, participants:list<string>, msgs:list<array>}> */
+    public static function chats(int $userId): array
+    {
+        $out = [];
+        $stmt = Database::pdo()->prepare('SELECT id, me, title, participants_json FROM conversations WHERE user_id = ? AND me IS NOT NULL');
+        $stmt->execute([$userId]);
+        foreach ($stmt->fetchAll() as $c) {
+            $out[(int) $c['id']] = ['me' => $c['me'], 'title' => $c['title'], 'participants' => json_decode($c['participants_json'], true) ?: [], 'msgs' => []];
+        }
+        $stmt = Database::pdo()->prepare(
+            "SELECT m.id, m.conversation_id, m.sender, m.body, m.kind, m.sent_at FROM messages m
+               JOIN conversations c ON c.id = m.conversation_id
+              WHERE c.user_id = ? ORDER BY m.conversation_id, COALESCE(m.sent_at, ''), m.id"
+        );
+        $stmt->execute([$userId]);
+        foreach ($stmt->fetchAll() as $m) {
+            if (isset($out[(int) $m['conversation_id']])) {
+                $out[(int) $m['conversation_id']]['msgs'][] = $m;
+            }
+        }
+        return $out;
+    }
+
+    /** Messages of a chat strictly before the message with id $messageId. */
+    public static function before(array $msgs, int $messageId): array
+    {
+        foreach ($msgs as $i => $m) {
+            if ((int) $m['id'] === $messageId) {
+                return array_slice($msgs, 0, $i);
+            }
+        }
+        return $msgs;
+    }
+
+    /**
+     * Group consecutive text messages from one sender into turns ("double texts").
+     * Each turn knows the text of the turn before it when that came from someone else.
+     *
+     * @return list<array{id:int, at:string, mine:bool, text:string, prev:?string}>
+     */
+    public static function bursts(array $msgs, string $me): array
+    {
+        $out = [];
+        $cur = null;
+        foreach ($msgs as $m) {
+            if ($m['kind'] !== 'text' || trim((string) $m['body']) === '') {
+                continue;
+            }
+            if ($cur !== null && $cur['sender'] === $m['sender']) {
+                $cur['text'] .= "\n" . trim($m['body']);
+                continue;
+            }
+            if ($cur !== null) {
+                $out[] = $cur;
+            }
+            $prev = $cur;
+            $cur = [
+                'id' => (int) $m['id'], 'at' => (string) $m['sent_at'], 'sender' => $m['sender'],
+                'mine' => $m['sender'] === $me, 'text' => trim($m['body']),
+                'prev' => ($prev !== null && $prev['sender'] !== $m['sender']) ? $prev['text'] : null,
+            ];
+        }
+        if ($cur !== null) {
+            $out[] = $cur;
+        }
+        return $out;
+    }
+
+    /**
+     * Neutral English description of what the real reply says, for the "same
+     * meaning" track: style is then compared with the content held fixed. Cases
+     * whose description reuses the reply's own words are marked as leaking.
+     */
+    private static function intent(Client $helper, string $real): array
+    {
+        $prompt = [
+            ['role' => 'system', 'content' => 'You describe chat messages neutrally.'],
+            ['role' => 'user', 'content' => "Message:\n{$real}\n\nDescribe what this message communicates (its meaning and intent) in neutral plain English, at most 12 words. Do not quote it and do not reuse its slang, emoji or distinctive words. Output only the description."],
+        ];
+        $summary = trim(PromptBuilder::cleanReply($helper->complete($prompt, ['temperature' => 0.2, 'think' => false, 'max_tokens' => 60, 'seed' => 7]), ''));
+        return ['intent' => $summary, 'intent_leak' => self::jaccard($summary, $real)];
+    }
+
+    /** A deliberately naive imitation: the floor every real pipeline must beat. */
+    public static function naive(Client $client, array $before, string $me, int $seed): string
+    {
+        return PromptBuilder::cleanReply($client->complete(self::naivePrompt($before, $me), ['temperature' => 0.8, 'think' => false, 'max_tokens' => 120, 'seed' => $seed]), $me);
+    }
+
+    public static function naivePrompt(array $before, string $me): array
+    {
+        $lines = [];
+        foreach (array_slice(array_values(array_filter($before, static fn ($m) => $m['kind'] === 'text')), -8) as $m) {
+            $lines[] = $m['sender'] . ': ' . preg_replace('/\s*\R\s*/u', ' / ', trim((string) $m['body']));
+        }
+        return [
+            ['role' => 'system', 'content' => "You are {$me}, texting. Write only your reply message, nothing else."],
+            ['role' => 'user', 'content' => implode("\n", $lines) . "\n\nReply as {$me}."],
+        ];
+    }
+
+    public static function jaccard(string $a, string $b): float
+    {
+        $w = static function (string $s): array {
+            preg_match_all('/[\p{L}\p{N}]+/u', mb_strtolower($s), $m);
+            return array_unique($m[0]);
+        };
+        $x = $w($a);
+        $y = $w($b);
+        return ($x && $y) ? count(array_intersect($x, $y)) / count(array_unique(array_merge($x, $y))) : 0.0;
+    }
+
+    public static function dir(): string
+    {
+        return Media::root() . '/lab';
+    }
+
+    private static function sample(array $xs, int $k, int $seed): array
+    {
+        mt_srand($seed);
+        for ($i = count($xs) - 1; $i > 0; $i--) {
+            $j = mt_rand(0, $i);
+            [$xs[$i], $xs[$j]] = [$xs[$j], $xs[$i]];
+        }
+        return array_slice($xs, 0, $k);
+    }
+}
