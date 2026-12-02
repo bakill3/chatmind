@@ -21,7 +21,7 @@ final class ConversationController
     public static function show(array $p): void
     {
         $user = Auth::require();
-        $c = self::load($user['id'], (int) $p['id']);
+        $c = Conversations::ensureStats($user['id'], self::load($user['id'], (int) $p['id']));
 
         $jump = (int) ($_GET['m'] ?? 0);
         if ($jump > 0) {
@@ -38,7 +38,8 @@ final class ConversationController
             'conversations' => Conversations::forUser($user['id']),
             'active' => $c['id'],
             'messages' => $messages,
-            'hasOlder' => count($messages) >= self::PAGE || ($jump > 0 && $messages && self::hasOlder($c['id'], (int) $messages[0]['id'])),
+            'hasOlder' => $messages && Conversations::hasMoreBefore($c['id'], (int) $messages[0]['id']),
+            'live' => !empty($c['external_id']),
             'hasNewer' => $hasNewer,
             'jump' => $jump,
             'approved' => Conversations::replies($c['id'], 'approved', 50),
@@ -51,12 +52,24 @@ final class ConversationController
     {
         $user = Auth::require();
         $c = self::load($user['id'], (int) $p['id']);
+        session_write_close();
+        $after = (int) ($_GET['after'] ?? 0);
+        if ($after > 0) {
+            // Live updates: messages synced (e.g. from WhatsApp) after the newest one on screen.
+            // "pending" = ids shown with a media placeholder; report those whose file has since arrived.
+            $pending = array_filter(explode(',', (string) ($_GET['pending'] ?? '')), 'ctype_digit');
+            Response::json([
+                'ok' => true,
+                'messages' => Conversations::after($c['id'], $after, 200),
+                'media_ready' => Conversations::mediaReady($c['id'], $pending),
+            ]);
+        }
         $before = (int) ($_GET['before'] ?? 0);
         $rows = Conversations::messages($c['id'], self::PAGE, $before ?: null);
         Response::json([
             'ok' => true,
             'messages' => $rows,
-            'has_more' => count($rows) >= self::PAGE,
+            'has_more' => $rows && Conversations::hasMoreBefore($c['id'], (int) $rows[0]['id']),
         ]);
     }
 
@@ -146,12 +159,5 @@ final class ConversationController
             Response::error(404);
         }
         return $c;
-    }
-
-    private static function hasOlder(int $conversationId, int $firstId): bool
-    {
-        $stmt = Database::pdo()->prepare('SELECT 1 FROM messages WHERE conversation_id = ? AND id < ? LIMIT 1');
-        $stmt->execute([$conversationId, $firstId]);
-        return (bool) $stmt->fetchColumn();
     }
 }

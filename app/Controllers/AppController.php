@@ -30,6 +30,35 @@ final class AppController
         ]));
     }
 
+    /**
+     * Live feed for the sidebar and dashboard. The signature changes whenever a
+     * conversation is added, grows, is renamed or gets a profile picture; the
+     * client swaps in the server-rendered HTML only then.
+     */
+    public static function conversationsFeed(): void
+    {
+        $user = Auth::require();
+        session_write_close();
+        $conversations = Conversations::forUser($user['id']);
+        $signature = md5(json_encode(array_map(
+            static fn ($c) => [$c['id'], $c['title'], $c['folder'], $c['message_count'], $c['last_at'], $c['avatar_path']],
+            $conversations
+        )));
+        if (($_GET['sig'] ?? '') === $signature) {
+            Response::json(['ok' => true, 'changed' => false, 'signature' => $signature]);
+        }
+        $active = (int) ($_GET['active'] ?? 0) ?: null;
+        Response::json([
+            'ok' => true,
+            'changed' => true,
+            'signature' => $signature,
+            'totals' => Conversations::totals($user['id']),
+            'sidebar' => View::partial('conv-items', ['conversations' => $conversations, 'active' => $active]),
+            'grid' => View::partial('conv-grid', ['conversations' => $conversations]),
+            'palette' => array_map(static fn ($c) => ['id' => $c['id'], 'title' => $c['title'], 'count' => $c['message_count']], $conversations),
+        ]);
+    }
+
     public static function import(): void
     {
         $user = Auth::require();
@@ -89,6 +118,7 @@ final class AppController
             'conversations' => Conversations::forUser($user['id']),
             'active' => null,
             'flash' => self::pullFlash(),
+            'profile' => \ChatMind\Chat\Profile::summary($user['id']),
             'llm' => [
                 'base_url' => (string) Config::get('LLM_BASE_URL'),
                 'default_model' => (string) Config::get('LLM_MODEL'),

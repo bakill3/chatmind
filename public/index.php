@@ -18,7 +18,9 @@ require dirname(__DIR__) . '/app/bootstrap.php';
 
 use ChatMind\Controllers\AppController;
 use ChatMind\Controllers\AuthController;
+use ChatMind\Controllers\ConnectionsController;
 use ChatMind\Controllers\ConversationController;
+use ChatMind\Controllers\MediaController;
 use ChatMind\Controllers\ReplyController;
 use ChatMind\Http\Auth;
 use ChatMind\Http\Response;
@@ -59,5 +61,21 @@ $r->post('/api/c/{id}/profile', [ConversationController::class, 'profile']);
 $r->post('/api/c/{id}/reply', [ReplyController::class, 'generate']);
 $r->post('/api/c/{id}/replies', [ReplyController::class, 'save']);
 $r->post('/api/replies/{id}/delete', [ReplyController::class, 'delete']);
+
+// Live connections (browser) and the local bridge (bridge key auth)
+$r->get('/api/connections', [ConnectionsController::class, 'list']);
+$r->post('/api/connections/{provider}/connect', [ConnectionsController::class, 'connect']);
+$r->post('/api/connections/{provider}/disconnect', [ConnectionsController::class, 'disconnect']);
+$r->post('/api/profile/persona', [ConnectionsController::class, 'persona']);
+$r->post('/api/bridge/{provider}/poll', [ConnectionsController::class, 'poll']);
+$r->post('/api/bridge/{provider}/state', [ConnectionsController::class, 'state']);
+$r->post('/api/bridge/{provider}/messages', [ConnectionsController::class, 'messages']);
+$r->post('/api/bridge/{provider}/media', [ConnectionsController::class, 'media']);
+$r->post('/api/bridge/{provider}/avatar', [ConnectionsController::class, 'avatar']);
+
+// Synced files (owner only) and the live sidebar feed
+$r->get('/media/{id}', [MediaController::class, 'media']);
+$r->get('/avatar/{id}', [MediaController::class, 'avatar']);
+$r->get('/api/conversations', [AppController::class, 'conversationsFeed']);
 
 $r->dispatch($_SERVER['REQUEST_METHOD'] ?? 'GET', $_SERVER['REQUEST_URI'] ?? '/');

@@ -6,6 +6,7 @@ namespace ChatMind\Controllers;
 use ChatMind\Chat\Analyzer;
 use ChatMind\Chat\Conversations;
 use ChatMind\Chat\Personas;
+use ChatMind\Chat\Profile;
 use ChatMind\Chat\PromptBuilder;
 use ChatMind\Http\Auth;
 use ChatMind\Http\Csrf;
@@ -28,7 +29,7 @@ final class ReplyController
     {
         $user = Auth::require();
         Csrf::verify();
-        $c = ConversationController::load($user['id'], (int) $p['id']);
+        $c = Conversations::ensureStats($user['id'], ConversationController::load($user['id'], (int) $p['id']));
         $in = self::input();
 
         $incoming = mb_substr(trim((string) ($in['incoming'] ?? '')), 0, 4000);
@@ -47,9 +48,12 @@ final class ReplyController
             'me' => $me,
             'others' => $others,
             'fingerprint' => $c['stats'] ? Analyzer::fingerprint($c['stats'], $me) : null,
+            'global_fingerprint' => Profile::fingerprint($user['id']),
+            'persona' => Profile::persona($user['id']),
             'profile' => $c['profile'],
             'history' => $history,
             'approved' => $approved,
+            'approved_elsewhere' => Conversations::approvedElsewhere($user['id'], $c['id'], 3),
             'incoming' => $incoming,
             'intent' => $intent,
             'tone' => $tone,

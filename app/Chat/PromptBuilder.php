@@ -43,6 +43,13 @@ final class PromptBuilder
         $me = $ctx['me'];
         $others = $ctx['others'] ?: ['the other person'];
         $fp = $ctx['fingerprint'];
+        $global = $ctx['global_fingerprint'] ?? null;
+        $habitsSource = 'from %d real messages in this chat';
+        // Thin chats borrow the profile measured across every imported conversation.
+        if ($global && (!$fp || $fp['messages'] < 40)) {
+            $fp = $global;
+            $habitsSource = 'from %d real messages across all their chats';
+        }
 
         $sys = [];
         $sys[] = "You are ghost-writing the next chat message as \"{$me}\" in a conversation with " . self::list($others) . '.';
@@ -50,7 +57,7 @@ final class PromptBuilder
 
         if ($fp) {
             $sys[] = '';
-            $sys[] = "Measured writing habits of {$me} (from {$fp['messages']} real messages):";
+            $sys[] = "Measured writing habits of {$me} (" . sprintf($habitsSource, $fp['messages']) . '):';
             $sys[] = '- Typical length: about ' . self::fmt($fp['avg_words']) . ' words per message.';
             if ($fp['avg_burst'] >= 1.4) {
                 $sys[] = '- Often sends ' . round($fp['avg_burst']) . ' short messages in a row. You may split the reply into 2-3 short lines separated by newlines.';
@@ -78,6 +85,18 @@ final class PromptBuilder
             }
             if ($fp['phrases']) {
                 $sys[] = '- Openers they sometimes use (only if natural, never forced): "' . implode('", "', array_slice($fp['phrases'], 0, 4)) . '".';
+            }
+        }
+
+        $persona = $ctx['persona'] ?? null;
+        if (is_array($persona) && !empty($persona['summary'])) {
+            $sys[] = '';
+            $sys[] = "Who {$me} is (learned from all their conversations): " . self::clip((string) $persona['summary'], 500);
+            if (!empty($persona['humor'])) {
+                $sys[] = 'Humor: ' . self::clip((string) $persona['humor'], 200);
+            }
+            if (!empty($persona['quirks'])) {
+                $sys[] = 'Signature habits: ' . implode('; ', array_slice($persona['quirks'], 0, 5)) . '.';
             }
         }
 
@@ -132,6 +151,10 @@ final class PromptBuilder
 
         $examples = [];
         foreach (array_slice($ctx['approved'], 0, 5) as $a) {
+            $examples[] = ['them' => $a['incoming'], 'me' => $a['reply']];
+        }
+        // Replies approved in other chats still show how this person talks.
+        foreach (array_slice($ctx['approved_elsewhere'] ?? [], 0, max(0, 6 - count($examples))) as $a) {
             $examples[] = ['them' => $a['incoming'], 'me' => $a['reply']];
         }
         foreach (self::minePairs($ctx['history'], $me, 5 - min(5, count($examples))) as $pair) {
