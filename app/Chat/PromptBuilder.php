@@ -218,6 +218,10 @@ final class PromptBuilder
         if ($intent !== '') {
             $user .= "What I want my reply to get across: {$intent}\n\n";
         }
+        if (!empty($ctx['sensitive']) && $intent === '') {
+            // Repeated here on purpose: small models follow the last instruction far better than the system prompt.
+            $user .= "This is a personal question and {$me} has not decided the answer. Do not say yes or no, do not agree or refuse, and do not mention anything that is not in the conversation above. Take the question seriously and keep it open, or gently ask what made them think about it.\n\n";
+        }
         $user .= $incoming !== ''
             ? "Write {$me}'s reply."
             : "Write {$me}'s next message, continuing the conversation naturally.";
@@ -279,6 +283,35 @@ TXT;
         return (bool) preg_match('/\b(?:a?(?:ha){2,}h?|(?:he){2,}|k{3,}|(?:rs){2,}|lol|lmao|jaja|ahah\w*)\b|😂|🤣|😆|😹/iu', $text);
     }
 
+    /** Drop sentences a looping model already wrote ("É quando... É quando... É quando..."). */
+    public static function dedupe(string $reply): string
+    {
+        // Split but keep the separators, so kept sentences stay on the same line or bubble as before.
+        $parts = preg_split('/((?<=[.!?…])[ \t]+|\R)/u', trim($reply), -1, PREG_SPLIT_DELIM_CAPTURE) ?: [$reply];
+        $seen = [];
+        $out = '';
+        for ($i = 0; $i < count($parts); $i += 2) {
+            $key = mb_strtolower(trim($parts[$i], " \t.!?…"));
+            if ($key !== '' && isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $out .= ($out === '' ? '' : ($parts[$i - 1] ?? ' ')) . $parts[$i];
+        }
+        return trim($out);
+    }
+
+    /** Does a draft answer a personal question with a yes or no (which only the user can decide)? */
+    public static function decides(string $text): bool
+    {
+        return (bool) preg_match(
+            '/^\W*(?:yes|yeah|yep|yup|no|nope|nah|of course|definitely|absolutely|sim|claro|n[aã]o)\b'
+            . '|\b(?:we can|we could try|we should|let\'?s (?:do|try|be)|i\'?d love to|i want to be with|i don\'?t think so|not really|i don\'?t see us'
+            . '|podemos|vamos tentar|bora|acho que n[aã]o|claro que)\b/iu',
+            $text
+        );
+    }
+
     /** Personal or emotional messages switch off jokes, laughter and swearing. */
     public static function isSensitive(string $text): bool
     {
@@ -291,6 +324,7 @@ TXT;
      */
     public static function polish(string $reply, ?array $fp): string
     {
+        $reply = self::dedupe($reply);
         if (!$fp) {
             return $reply;
         }

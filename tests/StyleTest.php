@@ -88,3 +88,17 @@ test('Replies: edited drafts are stored and shown to the model as corrections', 
     T::contains('corrected before sending', $prompt[0]['content']);
     T::contains('changed it to: yo whats up', $prompt[0]['content']);
 });
+
+test('Prompt: personal questions are not answered for the user, loops are trimmed', function () {
+    T::ok(PromptBuilder::decides('Yes, we can try'));
+    T::ok(PromptBuilder::decides('We can try to be together if we are closer'));
+    T::ok(PromptBuilder::decides('não sei, acho que não'));
+    T::ok(!PromptBuilder::decides('that is a big question. what made you think about it?'));
+    T::ok(!PromptBuilder::decides('Se quiseres, diz-me o que te fez pensar isso'));
+    T::eq("a. b\nc.", PromptBuilder::dedupe("a. b\nc. b. a"));
+    T::eq('É quando. Fim.', PromptBuilder::dedupe('É quando. É quando. Fim.'));
+    $prompt = PromptBuilder::build(ctx(['incoming' => 'do you love me?', 'intent' => '', 'sensitive' => true]));
+    T::contains('has not decided the answer', $prompt[1]['content']);
+    $withIntent = PromptBuilder::build(ctx(['incoming' => 'do you love me?', 'intent' => 'say yes', 'sensitive' => true]));
+    T::ok(!str_contains($withIntent[1]['content'], 'has not decided'), 'an intent lets the reply decide');
+});

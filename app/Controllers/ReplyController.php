@@ -92,10 +92,12 @@ final class ReplyController
         $client = new Client($user['llm_model'] ?: null);
         try {
             $reply = '';
-            // Personal messages get one automatic retry if the model laughs anyway.
+            // Personal messages get one automatic retry if the model laughs or answers for the user anyway.
             for ($attempt = 0; $attempt < 2; $attempt++) {
                 $started = false;
-                $full = $client->stream($prompt, ['temperature' => $attempt ? max(0.3, $temperature - 0.3) : $temperature], static function (string $delta) use (&$started): void {
+                // No hidden reasoning (a chat reply doesn't need it), and a cap so a looping model stops early.
+                $options = ['temperature' => $attempt ? max(0.3, $temperature - 0.3) : $temperature, 'think' => false, 'max_tokens' => 300];
+                $full = $client->stream($prompt, $options, static function (string $delta) use (&$started): void {
                     if (!$started) {
                         $delta = ltrim($delta);
                         if ($delta === '') {
@@ -106,7 +108,8 @@ final class ReplyController
                     self::event(null, ['delta' => $delta]);
                 });
                 $reply = PromptBuilder::polish(PromptBuilder::cleanReply($full, $me), $styleFp);
-                if (!$sensitive || !PromptBuilder::laughs($reply) || $attempt === 1) {
+                $wrongTone = PromptBuilder::laughs($reply) || ($intent === '' && PromptBuilder::decides($reply));
+                if (!$sensitive || !$wrongTone || $attempt === 1) {
                     break;
                 }
                 self::event('reset', ['reason' => 'tone']);

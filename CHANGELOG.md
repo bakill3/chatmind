@@ -1,6 +1,8 @@
 # Changelog
 
 ## Unreleased
+- Replies on reasoning models (qwen3 and similar) skip the hidden thinking step on Ollama: about 1s instead of 15-30s
+- Personal questions are never answered yes or no for you unless you say so in "What do you want to say?"; drafts that loop are trimmed
 - Replies sound more like you: similar past exchanges are retrieved from all your chats and used as examples, and the prompt no longer pushes generic slang
 - Personal messages are detected (EN/PT): no jokes or swearing, no deciding for you, and an automatic rewrite if the model laughs anyway
 - Edited drafts are saved with the original and fed back as corrections
