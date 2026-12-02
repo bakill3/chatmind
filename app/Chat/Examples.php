@@ -123,6 +123,34 @@ final class Examples
     }
 
     /** Long incoming turns: keep the end, which is what the reply answers. */
+    /**
+     * The user's (them -> me) exchanges from every OTHER chat they allow, for style-only
+     * retrieval in thin chats. Cached per user and data version (messages count) on disk.
+     */
+    public static function pool(int $userId, int $excludeConv): array
+    {
+        $pdo = \ChatMind\Database::pdo();
+        $ver = $pdo->prepare('SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = ?');
+        $ver->execute([$userId]);
+        $base = getenv('CM_STORAGE_DIR') ?: CM_ROOT . '/storage';
+        $file = rtrim($base, '/\\') . "/lab/pool-{$userId}.json";
+        $cache = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+        if (!is_array($cache) || ($cache['v'] ?? -1) !== (int) $ver->fetchColumn()) {
+            $ver->execute([$userId]);
+            $cache = ['v' => (int) $ver->fetchColumn(), 'pairs' => []];
+            $convs = $pdo->prepare("SELECT id, me FROM conversations WHERE user_id = ? AND me IS NOT NULL AND ai_policy = 'default'");
+            $convs->execute([$userId]);
+            foreach ($convs->fetchAll() as $c) {
+                foreach (self::pairs(Conversations::allMessages((int) $c['id']), $c['me']) as $p) {
+                    $cache['pairs'][] = $p + ['conv' => (int) $c['id']];
+                }
+            }
+            @mkdir(dirname($file), 0700, true);
+            file_put_contents($file, json_encode($cache, JSON_UNESCAPED_UNICODE), LOCK_EX);
+        }
+        return array_values(array_filter($cache['pairs'], static fn ($p) => $p['conv'] !== $excludeConv));
+    }
+
     private static function tail(string $text): string
     {
         return mb_strlen($text) > 300 ? '…' . mb_substr($text, -300) : $text;

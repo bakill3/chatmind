@@ -3,11 +3,9 @@ declare(strict_types=1);
 
 namespace ChatMind\Controllers;
 
-use ChatMind\Chat\Analyzer;
 use ChatMind\Chat\Conversations;
 use ChatMind\Chat\Drafter;
 use ChatMind\Chat\Personas;
-use ChatMind\Chat\Profile;
 use ChatMind\Chat\PromptBuilder;
 use ChatMind\Http\Auth;
 use ChatMind\Http\Csrf;
@@ -42,24 +40,14 @@ final class ReplyController
 
         $me = (string) ($c['me'] ?? '');
         $all = Conversations::allMessages($c['id']);
-        $d = Drafter::prepare([
-            'me' => $me,
-            'others' => array_values(array_filter($c['participants'], static fn ($n) => $n !== $me)),
-            'all' => $all,
+        $d = Drafter::prepare(Drafter::context($user['id'], $c, $all, [
             'incoming' => $incoming,
             'intent' => $intent,
-            'chat_fp' => $c['stats'] ? Analyzer::fingerprint($c['stats'], $me) : null,
-            'global_fp' => Profile::fingerprint($user['id']),
-            'persona' => Profile::persona($user['id']),
-            'profile' => $c['profile'],
-            'approved' => Conversations::replies($c['id'], 'approved', 5),
-            'rejected' => Conversations::replies($c['id'], 'rejected', 4),
-            'approved_elsewhere' => Conversations::approvedElsewhere($user['id'], $c['id'], 3),
             'tone' => $tone,
             'length' => $length,
             'allow_swear' => !empty($in['allow_swear']),
             'personas' => Personas::select($personaIds),
-        ]);
+        ]));
         $temperature = round(self::TEMP_MIN + (self::TEMP_MAX - self::TEMP_MIN) * $creativity / 100, 2);
 
         // Release the session lock so other tabs stay responsive while streaming.

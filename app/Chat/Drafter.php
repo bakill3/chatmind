@@ -47,7 +47,29 @@ final class Drafter
             }
         }
 
+        // Everything the other side wrote recently: drafts must never repeat these lines.
+        $theirs = [];
+        foreach (array_slice($history, -30) as $m) {
+            if ($m['sender'] !== $me && $m['kind'] === 'text') {
+                foreach (preg_split('/\R/u', (string) $m['body']) ?: [] as $line) {
+                    $k = self::norm($line);
+                    if (mb_strlen($k) >= 4) {
+                        $theirs[$k] = true;
+                    }
+                }
+            }
+        }
+
+        // Layered retrieval: this chat first; thin chats borrow from the user's other chats,
+        // as style-only examples (masked, labelled, never as facts).
         $similar = isset($off['retrieval']) ? [] : Examples::similar($answering, Examples::pairs($all, $me), 6);
+        $elsewhere = [];
+        if (!isset($off['retrieval']) && !isset($off['crosschat']) && !empty($in['pool']) && count($similar) < 4) {
+            $elsewhere = array_map(
+                static fn ($p) => ['them' => Privacy::mask($p['them']), 'me' => Privacy::mask($p['me'])] + $p,
+                Examples::similar($answering, $in['pool'], 6 - count($similar))
+            );
+        }
         $chatFp = isset($off['habits']) ? null : ($in['chat_fp'] ?? null);
         $globalFp = isset($off['habits']) ? null : ($in['global_fp'] ?? null);
         $sensitive = PromptBuilder::isSensitive($answering);
@@ -57,6 +79,7 @@ final class Drafter
             'me' => $me,
             'others' => $in['others'],
             'similar' => $similar,
+            'similar_elsewhere' => $elsewhere,
             'sensitive' => $sensitive,
             'rejected' => $in['rejected'] ?? [],
             'fingerprint' => $chatFp,
@@ -78,13 +101,38 @@ final class Drafter
             'me' => $me,
             'prompt' => $prompt,
             'answering' => $answering,
+            'theirs' => $theirs,
             'intent' => $intent,
             'sensitive' => $sensitive,
             'similar' => $similar,
+            'elsewhere' => count($elsewhere),
             // Thin chats are judged against the cross-chat profile, like the prompt uses.
             'style_fp' => ($chatFp && $chatFp['messages'] >= 40) ? $chatFp : ($globalFp ?? $chatFp),
             'vocab' => PromptBuilder::vocabulary($all, $me),
             'ablate' => array_keys($off),
+        ];
+    }
+
+    /**
+     * Production context for a conversation: profiles, feedback and the cross-chat
+     * style pool. Callers add incoming/intent/tone. Shared by the Reply Studio and
+     * Shadow Mode so both draft with the same pipeline.
+     */
+    public static function context(int $userId, array $c, array $all, array $extra = []): array
+    {
+        $me = (string) $c['me'];
+        return $extra + [
+            'me' => $me,
+            'others' => array_values(array_filter($c['participants'], static fn ($n) => $n !== $me)),
+            'all' => $all,
+            'chat_fp' => $c['stats'] ? Analyzer::fingerprint($c['stats'], $me) : null,
+            'global_fp' => Profile::fingerprint($userId),
+            'persona' => Profile::persona($userId),
+            'profile' => $c['profile'],
+            'approved' => Conversations::replies($c['id'], 'approved', 5),
+            'rejected' => Conversations::replies($c['id'], 'rejected', 4),
+            'approved_elsewhere' => Conversations::approvedElsewhere($userId, $c['id'], 3),
+            'pool' => ($c['ai_policy'] ?? 'default') === 'isolated' ? [] : Examples::pool($userId, (int) $c['id']),
         ];
     }
 
@@ -121,7 +169,7 @@ final class Drafter
             } else {
                 $full = $client->complete($prompt, $options);
             }
-            $reply = PromptBuilder::cleanReply($full, $me);
+            $reply = self::stripCopied(PromptBuilder::cleanReply($full, $me), $d['theirs'] ?? []);
             if (!isset($off['polish'])) {
                 $reply = PromptBuilder::polish($reply, $d['style_fp']);
             }
@@ -145,5 +193,57 @@ final class Drafter
             throw new RuntimeException('llm_empty');
         }
         return ['reply' => $reply, 'attempts' => $attempt + 1, 'reason' => $reason];
+    }
+
+    /**
+     * Write several drafts and keep the one a scorer likes best.
+     *
+     * Candidates differ in temperature (and seed), so the set covers both safe and
+     * looser takes. $score maps a draft to a number (higher = more like the user);
+     * with no scorer the first draft wins, which equals write().
+     *
+     * @param callable(string):float|null $score
+     * @return array{reply:string, attempts:int, reason:?string, candidates:list<array{reply:string, score:float}>}
+     */
+    public static function best(Client $client, array $d, float $temperature, int $n, ?callable $score, array $extra = []): array
+    {
+        $temps = [$temperature, $temperature + 0.25, max(0.3, $temperature - 0.25), $temperature + 0.45, $temperature + 0.1, max(0.3, $temperature - 0.4)];
+        $cands = [];
+        $first = null;
+        for ($i = 0; $i < max(1, $n); $i++) {
+            $opt = $extra;
+            if (isset($opt['seed'])) {
+                $opt['seed'] = (int) $opt['seed'] + $i * 101;
+            }
+            $w = self::write($client, $d, min(1.4, $temps[$i % count($temps)]), null, null, $opt);
+            $first ??= $w;
+            if ($w['reason'] !== null && $n > 1) {
+                continue; // a draft that still failed its checks is never chosen
+            }
+            $cands[] = ['reply' => $w['reply'], 'score' => $score ? (float) $score($w['reply']) : 0.0] + $w;
+        }
+        if (!$cands) {
+            return $first + ['candidates' => []];
+        }
+        usort($cands, static fn ($a, $b) => $b['score'] <=> $a['score']);
+        $top = $cands[0];
+        return ['reply' => $top['reply'], 'attempts' => $top['attempts'], 'reason' => $top['reason'],
+            'candidates' => array_map(static fn ($c) => ['reply' => $c['reply'], 'score' => $c['score']], $cands)];
+    }
+
+    /** Remove lines that repeat what the other person just wrote (small models copy the transcript). */
+    public static function stripCopied(string $reply, array $theirs): string
+    {
+        if (!$theirs) {
+            return $reply;
+        }
+        $kept = array_filter(preg_split('/\R/u', $reply) ?: [], static fn ($l) => !isset($theirs[self::norm($l)]));
+        $out = trim(implode("\n", $kept));
+        return $out !== '' ? $out : $reply;
+    }
+
+    private static function norm(string $s): string
+    {
+        return trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', mb_strtolower($s)) ?? '');
     }
 }

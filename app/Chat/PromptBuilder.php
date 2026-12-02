@@ -190,6 +190,17 @@ final class PromptBuilder
                 $sys[] = '';
             }
         }
+        // Thin chats: how the user answers similar messages in OTHER chats. Style only:
+        // these come from different people, so their facts never apply here.
+        $elsewhere = array_values(array_filter($ctx['similar_elsewhere'] ?? [], static fn ($p) => !isset($seen[mb_strtolower(trim($p['me']))])));
+        if ($elsewhere) {
+            $sys[] = "How {$me} answers similar messages in other chats (voice only: different people, so names, plans and facts there do not apply here):";
+            foreach (array_slice($elsewhere, 0, 5) as $p) {
+                $sys[] = 'Them: ' . self::clip(self::oneLine($p['them']), 160);
+                $sys[] = "{$me}: " . self::clip(self::oneLine($p['me']), 200);
+                $sys[] = '';
+            }
+        }
         // Drafts the user fixed by hand: the clearest signal of what the model gets wrong.
         $edits = array_slice(array_values(array_filter($ctx['approved'] ?? [], static fn ($r) => !empty($r['original']))), 0, 4);
         if ($edits) {
