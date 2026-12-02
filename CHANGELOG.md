@@ -1,6 +1,12 @@
 # Changelog
 
 ## Unreleased
+- Replies sound more like you: similar past exchanges are retrieved from all your chats and used as examples, and the prompt no longer pushes generic slang
+- Personal messages are detected (EN/PT): no jokes or swearing, no deciding for you, and an automatic rewrite if the model laughs anyway
+- Edited drafts are saved with the original and fed back as corrections
+- Drafts are matched to your casing, period and emoji habits, with a style score shown under each reply
+- `bin/chatmind style-test` measures drafts against your real replies; `bin/chatmind export-dataset` writes JSONL for LoRA fine-tuning
+- WhatsApp linking retries the desktop profile before falling back, so full history comes through
 - Soft glass redesign: frosted panels over ambient color, system blue accent, light mode by default
 - WhatsApp media sync (photos, videos, voice notes, stickers, documents) with inline playback and range requests
 - Profile pictures for synced chats

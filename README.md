@@ -106,6 +106,19 @@ It also learns across chats. Your writing profile combines every conversation, s
 
 Persona lenses add short communication principles paraphrased from 25 books, from *Never Split the Difference* to *Meditations*. In my tests, *Never Split the Difference* reliably made replies acknowledge the other person's feelings first, while lenses close to your existing style change less.
 
+### Getting the voice right
+
+Small local models drift toward a generic chat voice ("HAHA seriously? nah man"), so ChatMind does a few things to keep them close to how you actually write:
+
+- **Similar past replies.** Before writing, it searches all your history for moments when someone said something like the message you're answering, and shows the model what you replied then.
+- **Personal messages get handled differently.** "Do you think we could be together?" is not a joke prompt. ChatMind spots messages like that (in English and Portuguese), turns off laughing and swearing, and tells the model not to answer yes or no for you. If the model laughs anyway, the draft is thrown away and rewritten. To give a real answer, type it in "What do you want to say?"
+- **Your edits count.** If you change a draft before approving it, the before and after are both saved and shown to the model next time as a correction.
+- **Post-processing.** Drafts are adjusted to your casing, final-period and emoji habits, and each one gets a score showing how close it is to your style.
+
+To measure all of this, `php bin/chatmind style-test <id>` hides your last real replies in a chat, generates new ones from the history before them, and prints both side by side with scores. Use it to compare models: a 7–8B model like `qwen3:8b` follows the voice noticeably better than a 4B one.
+
+For the closest match, fine-tune. `php bin/chatmind export-dataset <id>` writes every (conversation → your reply) pair as chat-format JSONL, which tools like Unsloth or Axolotl can turn into a LoRA adapter for Ollama.
+
 ## Insights
 
 Every conversation gets statistics as soon as it's imported, with no model involved: who sends more messages, who starts conversations, median reply times, messages per turn, a weekday and hour heatmap, messages per month, the longest daily streak, top emoji and signature words. An optional AI read summarizes the relationship, recurring topics and the dynamic between you, with one tip.
@@ -207,8 +220,9 @@ views/            PHP templates
 ## Development
 
 ```bash
-php tests/run.php              # 42 tests
+php tests/run.php              # 48 tests
 php bin/chatmind doctor        # environment check
+php bin/chatmind style-test 3  # score drafts against your real replies in chat 3
 node samples/generate-demo.js  # rebuild the demo chat
 ```
 
@@ -222,6 +236,7 @@ CI lints PHP and JavaScript, runs the tests and an HTTP smoke test on PHP 8.1 to
 - [x] Insights, search, folders
 - [x] WhatsApp, Telegram and Instagram imports
 - [ ] Instagram live sync through a browser extension
+- [x] Style test and fine-tuning dataset export
 - [ ] Several reply drafts side by side
 - [ ] Signal and Slack exports
 
