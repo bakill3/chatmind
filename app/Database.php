@@ -69,18 +69,56 @@ final class Database
     private static function migrate(PDO $pdo): void
     {
         $driver = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
-        $exists = $driver === 'sqlite'
-            ? (bool) $pdo->query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='users'")->fetchColumn()
-            : (bool) $pdo->query("SHOW TABLES LIKE 'users'")->fetchColumn();
-        if ($exists) {
-            return;
+        $ext = $driver === 'sqlite' ? 'sqlite' : 'mysql';
+        if (!self::tableExists($pdo, 'users')) {
+            self::runFile($pdo, CM_ROOT . "/database/schema.{$ext}.sql");
         }
-        $sql = file_get_contents(CM_ROOT . '/database/schema.' . ($driver === 'sqlite' ? 'sqlite' : 'mysql') . '.sql');
-        foreach (array_filter(array_map('trim', explode(';', (string) $sql))) as $statement) {
+
+        // Versioned upgrades: database/migrations/NNN_name.{sqlite,mysql}.sql, applied once each.
+        if (!self::tableExists($pdo, 'cm_meta')) {
+            $pdo->exec($driver === 'sqlite'
+                ? 'CREATE TABLE cm_meta (meta_key TEXT PRIMARY KEY, meta_value TEXT)'
+                : 'CREATE TABLE cm_meta (meta_key VARCHAR(64) PRIMARY KEY, meta_value TEXT) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+        }
+        $stmt = $pdo->query("SELECT meta_value FROM cm_meta WHERE meta_key = 'schema_version'");
+        $current = (int) ($stmt->fetchColumn() ?: 1);
+        foreach (glob(CM_ROOT . "/database/migrations/*.{$ext}.sql") ?: [] as $file) {
+            $version = (int) basename($file);
+            if ($version <= $current) {
+                continue;
+            }
+            self::runFile($pdo, $file);
+            $pdo->prepare('DELETE FROM cm_meta WHERE meta_key = ?')->execute(['schema_version']);
+            $pdo->prepare('INSERT INTO cm_meta (meta_key, meta_value) VALUES (?, ?)')->execute(['schema_version', (string) $version]);
+            $current = $version;
+        }
+    }
+
+    private static function tableExists(PDO $pdo, string $table): bool
+    {
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite') {
+            $stmt = $pdo->prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?");
+        } else {
+            $stmt = $pdo->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?');
+        }
+        $stmt->execute([$table]);
+        return (bool) $stmt->fetchColumn();
+    }
+
+    private static function runFile(PDO $pdo, string $file): void
+    {
+        $sql = (string) file_get_contents($file);
+        foreach (array_filter(array_map('trim', explode(';', $sql))) as $statement) {
             if (!str_starts_with($statement, '--') || str_contains($statement, "\n")) {
                 $pdo->exec($statement);
             }
         }
+    }
+
+    /** "INSERT OR IGNORE" on SQLite, "INSERT IGNORE" on MySQL. */
+    public static function insertIgnore(): string
+    {
+        return self::driver() === 'sqlite' ? 'INSERT OR IGNORE' : 'INSERT IGNORE';
     }
 
     /** Current timestamp in a format both drivers store and sort correctly. */
