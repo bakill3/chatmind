@@ -109,8 +109,13 @@ final class ReplyController
                 });
                 $reply = PromptBuilder::polish(PromptBuilder::cleanReply($full, $me), $styleFp);
                 $wrongTone = $sensitive && (PromptBuilder::laughs($reply) || ($intent === '' && PromptBuilder::decides($reply)));
-                if ((!$wrongTone && !PromptBuilder::echoes($reply, $answering)) || $attempt === 1) {
+                $copiedNotes = $intent !== '' && PromptBuilder::echoes($reply, $intent);
+                if ((!$wrongTone && !$copiedNotes && !PromptBuilder::echoes($reply, $answering)) || $attempt === 1) {
                     break;
+                }
+                if ($copiedNotes) {
+                    // Small models often paste "what do you want to say" verbatim; say so explicitly.
+                    $prompt[1]['content'] .= "\n\nYour previous draft copied the notes word for word (\"{$intent}\"). That is wrong: write the message itself, the way {$me} would actually text it.";
                 }
                 self::event('reset', ['reason' => $wrongTone ? 'tone' : 'echo']);
             }

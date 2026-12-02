@@ -216,7 +216,9 @@ final class PromptBuilder
         }
         $intent = trim($ctx['intent']);
         if ($intent !== '') {
-            $user .= "What I want my reply to get across: {$intent}\n\n";
+            // Framed as notes, not text: otherwise small models paste the instruction itself as the reply.
+            $user .= "{$me}'s private notes on what the reply should do (an instruction, not words to copy): {$intent}\n"
+                . "Do what the notes say in {$me}'s own words. If they say to ask something, actually ask it.\n\n";
         }
         if (!empty($ctx['sensitive']) && $intent === '') {
             // Repeated here on purpose: small models follow the last instruction far better than the system prompt.
@@ -235,6 +237,9 @@ final class PromptBuilder
             $user .= "Write {$me}'s reply. Answer the message, do not repeat it.";
         } elseif ($last !== null && $last['sender'] !== $me) {
             $user .= "Write {$me}'s reply to {$last['sender']}'s last message (\"" . self::clip(self::oneLine($last['body']), 200) . "\"). Answer it, do not repeat it.";
+            if ($intent !== '') {
+                $user .= " Follow the notes, but never copy their wording: write it the way {$me} texts.";
+            }
         } else {
             $user .= "Write {$me}'s next message, continuing the conversation naturally.";
         }
