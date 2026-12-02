@@ -31,20 +31,7 @@ $folders = Conversations::FOLDERS;
     </div>
 
     <nav class="conv-list" aria-label="<?= e(t('nav.conversations')) ?>">
-      <?php if (!$conversations): ?>
-        <p class="conv-empty"><?= e(t('nav.no_conversations')) ?></p>
-      <?php endif; ?>
-      <?php foreach ($conversations as $conv): ?>
-        <a href="/app/c/<?= $conv['id'] ?>" class="conv-item <?= $active === $conv['id'] ? 'is-active' : '' ?>"
-           data-folder="<?= e($conv['folder']) ?>" data-title="<?= e(mb_strtolower($conv['title'])) ?>">
-          <?= ChatMind\View::partial('avatar', ['name' => $conv['title'], 'size' => 'sm']) ?>
-          <span class="conv-meta">
-            <span class="conv-title"><?= e($conv['title']) ?></span>
-            <span class="conv-sub"><?= e(compact_number($conv['message_count'])) ?> <?= e(t('common.msgs')) ?> · <?= e(human_date($conv['last_at'])) ?></span>
-          </span>
-          <span class="source-dot source-<?= e($conv['source']) ?>" title="<?= e(t('source.' . $conv['source'])) ?>"></span>
-        </a>
-      <?php endforeach; ?>
+      <?= ChatMind\View::partial('conv-items', ['conversations' => $conversations, 'active' => $active]) ?>
     </nav>
 
     <div class="sidebar-foot">

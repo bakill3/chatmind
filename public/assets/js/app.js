@@ -77,7 +77,8 @@
   if (palette) {
     const input = $('input', palette);
     const results = $('.palette-results', palette);
-    const convs = readJSON('cm-conversations') || [];
+    // Shared with the live feed, which refreshes it in place.
+    const convs = (window.cmConvs = readJSON('cm-conversations') || []);
     let items = [];
     let active = 0;
     let seq = 0;
@@ -220,6 +221,133 @@
   const modelInput = $('[data-model-input]');
   if (modelInput) modelInput.addEventListener('focus', () => { try { sessionStorage.removeItem('cm-llm'); } catch {} }, { once: true });
 
+  // ---------------------------------------------------------------- live sidebar & dashboard
+  // Synced chats appear on their own: poll a cheap signature, swap server-rendered HTML on change.
+  const liveFeed = (() => {
+    const list = $('.conv-list');
+    if (!list) return { now() {} };
+    let sig = '';
+    let timer = null;
+    const active = $('[data-conversation]')?.dataset.conversation || '';
+    const tick = async () => {
+      clearTimeout(timer);
+      if (!document.hidden) {
+        try {
+          const data = await api(`/api/conversations?sig=${sig}&active=${active}`);
+          if (data.changed && sig !== '') apply(data);
+          sig = data.signature;
+        } catch { /* offline for a moment */ }
+      }
+      timer = setTimeout(tick, 5000);
+    };
+    const apply = (data) => {
+      const scroll = list.scrollTop;
+      list.innerHTML = data.sidebar;
+      list.scrollTop = scroll;
+      const folder = $('.folder-filter button.is-active')?.dataset.folder || 'all';
+      if (folder !== 'all') $$('.conv-item', list).forEach((it) => { it.hidden = it.dataset.folder !== folder; });
+      const grid = $('[data-conv-grid]');
+      if (grid) {
+        grid.innerHTML = data.grid;
+        $('[data-recent]').hidden = !data.grid.trim();
+      }
+      Object.entries(data.totals || {}).forEach(([k, v]) => { const el = $(`[data-total="${k}"]`); if (el) el.textContent = Number(v).toLocaleString(); });
+      if (window.cmConvs) window.cmConvs.splice(0, window.cmConvs.length, ...data.palette);
+    };
+    tick();
+    return { now: () => { timer && tick(); } };
+  })();
+
+  // ---------------------------------------------------------------- WhatsApp live connection
+  const connectCard = $('[data-connect="whatsapp"]');
+  if (connectCard) {
+    const els = {
+      text: $('[data-connect-text]', connectCard), badge: $('[data-connect-badge]', connectCard),
+      stats: $('[data-connect-stats]', connectCard), qr: $('[data-connect-qr]', connectCard),
+      qrImg: $('[data-connect-qr-img]', connectCard), note: $('[data-connect-note]', connectCard),
+      start: $('[data-connect-start]', connectCard), stop: $('[data-connect-stop]', connectCard),
+    };
+    const lead = els.text.textContent;
+    let timer = null;
+    let lastQr = '';
+    let knownChats = null;
+
+    const render = (c) => {
+      const active = ['pending', 'qr', 'connecting', 'connected', 'logout'].includes(c.status);
+      els.start.hidden = active;
+      els.stop.hidden = !active;
+      els.qr.hidden = c.status !== 'qr' || !c.qr;
+      els.badge.hidden = c.status !== 'connected';
+      els.badge.textContent = t('badge_live');
+      els.stats.hidden = !(c.conversations > 0);
+      els.stats.textContent = t('connect_stats', { chats: c.conversations.toLocaleString(), msgs: c.messages.toLocaleString() });
+      connectCard.classList.toggle('is-live', c.status === 'connected');
+      if (c.status === 'qr' && c.qr && c.qr !== lastQr) {
+        lastQr = c.qr;
+        els.qrImg.src = 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(c.qr)));
+      }
+      const texts = {
+        none: lead, disconnected: lead, pending: t('connect_waiting'), qr: t('connect_qr'),
+        connecting: t('connect_waiting'), logout: '…',
+        connected: c.progress != null && c.progress < 100 ? t('connect_syncing', { p: c.progress }) : t('connect_connected', { name: c.account_name || 'WhatsApp' }),
+        error: c.error === 'qr_expired' ? t('connect_expired') : t('connect_error', { error: c.error || '?' }),
+      };
+      els.text.textContent = texts[c.status] ?? lead;
+      // Tell the user if the bridge process isn't running at all.
+      const offline = !c.bridge_online && c.status !== 'none' && c.status !== 'disconnected';
+      els.note.hidden = !offline;
+      if (offline) els.note.textContent = t('connect_offline');
+      // New chats show up by themselves: nudge the live feed instead of asking for a reload.
+      if (knownChats !== null && c.conversations !== knownChats) liveFeed.now();
+      knownChats = c.conversations;
+    };
+
+    const refresh = async () => {
+      clearTimeout(timer);
+      try {
+        const { connections } = await api('/api/connections');
+        const c = connections.find((x) => x.provider === 'whatsapp');
+        if (c) render(c);
+        const fast = c && ['pending', 'qr', 'connecting', 'logout'].includes(c.status);
+        timer = setTimeout(refresh, fast ? 2000 : 6000);
+      } catch { timer = setTimeout(refresh, 8000); }
+    };
+    els.start.addEventListener('click', async () => {
+      els.start.disabled = true;
+      try { await api('/api/connections/whatsapp/connect', { method: 'POST', body: form({}) }); } catch (e) { toast(e.message, 'error'); }
+      els.start.disabled = false;
+      refresh();
+    });
+    els.stop.addEventListener('click', async () => {
+      try { await api('/api/connections/whatsapp/disconnect', { method: 'POST', body: form({}) }); } catch (e) { toast(e.message, 'error'); }
+      refresh();
+    });
+    refresh();
+  }
+
+  // ---------------------------------------------------------------- personality (settings)
+  const personaBtn = $('[data-persona-run]');
+  personaBtn?.addEventListener('click', async () => {
+    const body = $('[data-persona-body]');
+    const prev = body.innerHTML;
+    personaBtn.disabled = true;
+    body.innerHTML = `<p class="muted small">${esc(t('persona_running'))}</p><div class="skeleton"><i style="width:92%"></i><i style="width:70%"></i><i style="width:84%"></i></div>`;
+    try {
+      const { persona: p } = await api('/api/profile/persona', { method: 'POST', body: form({}) });
+      const list = (arr) => (arr || []).map((x) => `<li>${esc(x)}</li>`).join('');
+      body.innerHTML = `<p class="profile-summary">${esc(p.summary)}</p><div class="profile-cols">
+        ${p.interests?.length ? `<div><h4>${esc(t('interests'))}</h4><ul>${list(p.interests)}</ul></div>` : ''}
+        ${p.humor ? `<div><h4>${esc(t('humor'))}</h4><p>${esc(p.humor)}</p></div>` : ''}
+        ${p.quirks?.length ? `<div><h4>${esc(t('quirks'))}</h4><ul>${list(p.quirks)}</ul></div>` : ''}
+      </div><p class="muted small">${esc(t('analyzed_by', { model: p.model }))}</p>`;
+      $('span', personaBtn).textContent = t('rerun');
+    } catch (e) {
+      body.innerHTML = prev;
+      toast(e.message, 'error');
+    }
+    personaBtn.disabled = false;
+  });
+
   // ================================================================= conversation page
   const page = $('[data-conversation]');
   if (!page) return;
@@ -251,12 +379,21 @@
   }
   requestAnimationFrame(scrollToBottom);
 
+  // Stay pinned to the newest message (even as photos load) unless the user scrolled up.
+  let stickToBottom = !$('.msg.is-target');
+  transcript?.addEventListener('scroll', () => {
+    stickToBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 120;
+  }, { passive: true });
+  transcript?.addEventListener('load', (e) => {
+    if (stickToBottom && /^(IMG|VIDEO)$/.test(e.target.tagName)) transcript.scrollTop = transcript.scrollHeight;
+  }, true);
+
   // ---- render helpers (mirror the PHP template)
   const fmtDay = (d) => new Date(d + 'T00:00').toLocaleDateString(document.documentElement.lang, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
-  function renderMessages(list) {
+  // ctx lets appended messages continue the day/sender grouping of what's already on screen.
+  function renderMessages(list, ctx = { lastDay: null, prev: null }) {
     let html = '';
-    let lastDay = null;
-    let prev = null;
+    let { lastDay, prev } = ctx;
     list.forEach((m) => {
       const day = m.sent_at ? m.sent_at.slice(0, 10) : null;
       if (day && day !== lastDay) { lastDay = day; prev = null; html += `<div class="day-sep"><span>${esc(fmtDay(day))}</span></div>`; }
@@ -264,9 +401,58 @@
       const cont = prev === m.sender;
       prev = m.sender;
       const sender = !mine && !cont && multi ? `<span class="sender" style="--h:${hue(m.sender)}">${esc(m.sender)}</span>` : '';
-      html += `<div class="msg ${mine ? 'me' : 'them'} ${cont ? 'cont' : ''} kind-${esc(m.kind)}" data-id="${m.id}"><div class="bubble">${sender}<span class="body">${esc(m.body).replace(/\n/g, '<br>')}</span><time>${m.sent_at ? esc(m.sent_at.slice(11, 16)) : ''}</time></div></div>`;
+      const hasMedia = Number(m.has_media) === 1;
+      const pending = page.dataset.live && m.kind === 'media' && !hasMedia ? ' data-pending="1"' : '';
+      const body = hasMedia && m.kind === 'media' ? '' : `<span class="body">${esc(m.body).replace(/\n/g, '<br>')}</span>`;
+      html += `<div class="msg ${mine ? 'me' : 'them'} ${cont ? 'cont' : ''} kind-${esc(m.kind)}" data-id="${m.id}" data-day="${esc(day || '')}" data-sender="${esc(m.sender)}"${pending}><div class="bubble">${sender}${hasMedia ? mediaHtml(m) : ''}${body}<time>${m.sent_at ? esc(m.sent_at.slice(11, 16)) : ''}</time></div></div>`;
     });
     return html;
+  }
+
+  // Mirrors views/partials/msg-media.php
+  function mediaHtml(m) {
+    const mime = String(m.media_mime || '');
+    const src = `/media/${Number(m.id)}`;
+    if (mime === 'image/webp' && String(m.body).includes('sticker')) return `<img class="msg-sticker" src="${src}" alt="" loading="lazy">`;
+    if (mime.startsWith('image/')) return `<a class="msg-media" href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="" loading="lazy"></a>`;
+    if (mime.startsWith('video/')) return `<video class="msg-media" src="${src}" controls preload="metadata" playsinline></video>`;
+    if (mime.startsWith('audio/')) return `<audio class="msg-audio" src="${src}" controls preload="none"></audio>`;
+    const size = Number(m.media_size) > 0 ? fmtBytes(Number(m.media_size)) : '';
+    return `<a class="msg-doc" href="${src}?download=1">⤓<span><b>${esc(m.media_name || 'Document')}</b><small>${esc(size)}</small></span></a>`;
+  }
+  function fmtBytes(n) { const u = ['B', 'KB', 'MB', 'GB']; const i = Math.min(3, Math.floor(Math.log(n) / Math.log(1024))); return (n / 1024 ** i).toFixed(i ? 1 : 0) + ' ' + u[i]; }
+
+  // ---- live updates (conversations synced from WhatsApp)
+  if (page.dataset.live && msgsEl) {
+    const poll = async () => {
+      const last = $$('.msg', msgsEl).at(-1);
+      if (!last || document.hidden) return;
+      try {
+        const pendingIds = $$('.msg[data-pending]', msgsEl).slice(-100).map((el) => el.dataset.id).join(',');
+        const data = await api(`/api/c/${convId}/messages?after=${last.dataset.id}&pending=${pendingIds}`);
+        // Attachments that finished downloading after their message was shown.
+        (data.media_ready || []).forEach((m) => {
+          const el = msgsEl.querySelector(`.msg[data-id="${m.id}"]`);
+          if (!el) return;
+          el.removeAttribute('data-pending');
+          const bubble = $('.bubble', el);
+          const body = $('.body', bubble);
+          bubble.insertAdjacentHTML(body ? 'afterbegin' : 'beforeend', mediaHtml(m));
+          if (body && m.kind === 'media') body.remove();
+          const sender = $('.sender', bubble);
+          if (sender) bubble.prepend(sender);
+        });
+        const fresh = (data.messages || []).filter((m) => !msgsEl.querySelector(`.msg[data-id="${m.id}"]`));
+        if (!fresh.length) return;
+        const nearBottom = stickToBottom;
+        msgsEl.insertAdjacentHTML('beforeend', renderMessages(fresh, { lastDay: last.dataset.day || null, prev: last.dataset.sender || null }));
+        $$('.msg', msgsEl).slice(-fresh.length).forEach((el) => el.classList.add('is-new'));
+        if (nearBottom) transcript.scrollTop = transcript.scrollHeight;
+        const incoming = fresh.filter((m) => m.sender !== me);
+        if (incoming.length) toast(t('new_message', { name: incoming.at(-1).sender }));
+      } catch { /* transient: next tick retries */ }
+    };
+    setInterval(poll, 4000);
   }
   function hue(name) { let h = 0; for (const ch of name) h = (h * 31 + ch.codePointAt(0)) >>> 0; return h % 360; }
 

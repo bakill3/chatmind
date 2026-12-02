@@ -15,9 +15,9 @@ $range = $c['first_at'] ? local_date($c['first_at'], 'month') . ' – ' . local_
 $loc = I18n::locale();
 $canSwear = $fp['swears'] ?? false;
 ?>
-<div class="conv-page" data-conversation="<?= $c['id'] ?>" data-me="<?= e($me) ?>">
+<div class="conv-page" data-conversation="<?= $c['id'] ?>" data-me="<?= e($me) ?>"<?= !empty($live) ? ' data-live="1"' : '' ?>>
   <header class="conv-head">
-    <?= ChatMind\View::partial('avatar', ['name' => $c['title'], 'size' => 'lg']) ?>
+    <?= ChatMind\View::partial('avatar', ['name' => $c['title'], 'size' => 'lg', 'url' => $c['avatar_url'] ?? null]) ?>
     <div class="conv-head-main">
       <div class="title-row">
         <h1 class="conv-name" data-rename><?= e($c['title']) ?></h1>
@@ -87,10 +87,11 @@ $canSwear = $fp['swears'] ?? false;
               $mine = $m['sender'] === $me;
               $cont = $prevSender === $m['sender'];
               $prevSender = $m['sender']; ?>
-            <div class="msg <?= $mine ? 'me' : 'them' ?> <?= $cont ? 'cont' : '' ?> kind-<?= e($m['kind']) ?> <?= $jump === (int) $m['id'] ? 'is-target' : '' ?>" data-id="<?= (int) $m['id'] ?>">
+            <div class="msg <?= $mine ? 'me' : 'them' ?> <?= $cont ? 'cont' : '' ?> kind-<?= e($m['kind']) ?> <?= $jump === (int) $m['id'] ? 'is-target' : '' ?>" data-id="<?= (int) $m['id'] ?>" data-day="<?= e($day ?? '') ?>" data-sender="<?= e($m['sender']) ?>"<?= !empty($live) && $m['kind'] === 'media' && empty($m['has_media']) ? ' data-pending="1"' : '' ?>>
               <div class="bubble">
                 <?php if (!$mine && !$cont && count($c['participants']) > 2): ?><span class="sender" style="--h: <?= name_hue($m['sender']) ?>"><?= e($m['sender']) ?></span><?php endif; ?>
-                <span class="body"><?= nl2br(e($m['body'])) ?></span>
+                <?php if (!empty($m['has_media'])): ?><?= ChatMind\View::partial('msg-media', ['m' => $m]) ?><?php endif; ?>
+                <?php if (empty($m['has_media']) || $m['kind'] !== 'media'): ?><span class="body"><?= nl2br(e($m['body'])) ?></span><?php endif; ?>
                 <time><?= $m['sent_at'] ? e(substr($m['sent_at'], 11, 5)) : '' ?></time>
               </div>
             </div>
@@ -334,7 +335,11 @@ $canSwear = $fp['swears'] ?? false;
         <div class="book-row">
           <?php foreach ($personas as $p): if ($p['cat'] !== $cat) continue; ?>
             <button type="button" class="book" data-persona="<?= e($p['id']) ?>" data-title="<?= e($p['title']) ?>" style="--h: <?= name_hue($p['id']) ?>" title="<?= e(implode(' · ', $p['principles'])) ?>">
-              <span class="book-cover"><span class="book-title"><?= e($p['title']) ?></span><span class="book-author"><?= e($p['author']) ?></span></span>
+              <?php if (is_file(CM_ROOT . '/public/assets/covers/' . $p['id'] . '.jpg')): ?>
+                <span class="book-cover has-image"><img src="<?= e(asset('covers/' . $p['id'] . '.jpg')) ?>" alt="<?= e($p['title'] . ' by ' . $p['author']) ?>" loading="lazy" width="140" height="210"></span>
+              <?php else: ?>
+                <span class="book-cover"><span class="book-title"><?= e($p['title']) ?></span><span class="book-author"><?= e($p['author']) ?></span></span>
+              <?php endif; ?>
               <span class="book-check"><?= icon('check') ?></span>
               <span class="book-principle"><?= e($p['principles'][0]) ?></span>
             </button>

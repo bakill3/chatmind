@@ -48,6 +48,10 @@ use ChatMind\I18n;
     </div>
   </form>
 
+  <?= ChatMind\View::partial('connect-whatsapp') ?>
+
+  <?= ChatMind\View::partial('writing-profile', ['summary' => $profile]) ?>
+
   <section class="card settings-card">
     <h2><?= icon('shield') ?> <?= e(t('settings.data')) ?></h2>
     <p class="muted"><?= e(t('settings.data_lead')) ?></p>

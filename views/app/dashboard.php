@@ -20,10 +20,12 @@ $maxMb = ChatMind\Config::int('UPLOAD_MAX_MB', 30);
   </div>
 
   <section class="stat-row">
-    <div class="stat"><span class="stat-icon"><?= icon('messages') ?></span><b data-count="<?= $totals['conversations'] ?>"><?= number_format($totals['conversations']) ?></b><span><?= e(t('dash.stat_conversations')) ?></span></div>
-    <div class="stat"><span class="stat-icon"><?= icon('chart') ?></span><b data-count="<?= $totals['messages'] ?>"><?= number_format($totals['messages']) ?></b><span><?= e(t('dash.stat_messages')) ?></span></div>
-    <div class="stat"><span class="stat-icon"><?= icon('thumbs-up') ?></span><b data-count="<?= $totals['approved'] ?>"><?= number_format($totals['approved']) ?></b><span><?= e(t('dash.stat_approved')) ?></span></div>
+    <div class="stat"><span class="stat-icon"><?= icon('messages') ?></span><b data-count="<?= $totals['conversations'] ?>" data-total="conversations"><?= number_format($totals['conversations']) ?></b><span><?= e(t('dash.stat_conversations')) ?></span></div>
+    <div class="stat"><span class="stat-icon"><?= icon('chart') ?></span><b data-count="<?= $totals['messages'] ?>" data-total="messages"><?= number_format($totals['messages']) ?></b><span><?= e(t('dash.stat_messages')) ?></span></div>
+    <div class="stat"><span class="stat-icon"><?= icon('thumbs-up') ?></span><b data-count="<?= $totals['approved'] ?>" data-total="approved"><?= number_format($totals['approved']) ?></b><span><?= e(t('dash.stat_approved')) ?></span></div>
   </section>
+
+  <?= ChatMind\View::partial('connect-whatsapp') ?>
 
   <section class="card import-card" id="import">
     <form method="post" action="/app/import" enctype="multipart/form-data" class="dropzone" data-dropzone>
@@ -55,6 +57,8 @@ $maxMb = ChatMind\Config::int('UPLOAD_MAX_MB', 30);
           <p><?= e(t('import.howto_ios')) ?></p>
           <h4>WhatsApp · Android</h4>
           <p><?= e(t('import.howto_android')) ?></p>
+          <h4>Instagram / Messenger</h4>
+          <p><?= e(t('import.howto_instagram')) ?></p>
           <h4>Telegram Desktop</h4>
           <p><?= e(t('import.howto_telegram')) ?></p>
           <p class="small muted"><?= icon('lock') ?> <?= e(t('import.privacy_note')) ?></p>
@@ -63,25 +67,10 @@ $maxMb = ChatMind\Config::int('UPLOAD_MAX_MB', 30);
     </div>
   </section>
 
-  <?php if ($conversations): ?>
-    <section>
-      <h2 class="section-title"><?= e(t('dash.recent')) ?></h2>
-      <div class="conv-grid">
-        <?php foreach (array_slice($conversations, 0, 9) as $conv): ?>
-          <a class="conv-card" href="/app/c/<?= $conv['id'] ?>">
-            <div class="conv-card-top">
-              <?= ChatMind\View::partial('avatar', ['name' => $conv['title']]) ?>
-              <span class="badge"><?= e(t('folder.' . $conv['folder'])) ?></span>
-            </div>
-            <h3><?= e($conv['title']) ?></h3>
-            <p class="muted small"><?= e(t('source.' . $conv['source'])) ?> · <?= e(t('dash.participants', ['n' => count($conv['participants'])])) ?></p>
-            <div class="conv-card-foot">
-              <span><?= icon('messages') ?> <?= e(compact_number($conv['message_count'])) ?></span>
-              <span><?= icon('clock') ?> <?= e(human_date($conv['last_at'])) ?></span>
-            </div>
-          </a>
-        <?php endforeach; ?>
-      </div>
-    </section>
-  <?php endif; ?>
+  <section data-recent <?= $conversations ? '' : 'hidden' ?>>
+    <h2 class="section-title"><?= e(t('dash.recent')) ?></h2>
+    <div class="conv-grid" data-conv-grid>
+      <?= ChatMind\View::partial('conv-grid', ['conversations' => $conversations]) ?>
+    </div>
+  </section>
 </div>
