@@ -92,7 +92,7 @@ final class ReplyController
         $client = new Client($user['llm_model'] ?: null);
         try {
             $reply = '';
-            // Personal messages get one automatic retry if the model laughs or answers for the user anyway.
+            // One automatic retry if the draft just repeats the message, or on a personal message laughs or answers for the user.
             for ($attempt = 0; $attempt < 2; $attempt++) {
                 $started = false;
                 // No hidden reasoning (a chat reply doesn't need it), and a cap so a looping model stops early.
@@ -108,11 +108,11 @@ final class ReplyController
                     self::event(null, ['delta' => $delta]);
                 });
                 $reply = PromptBuilder::polish(PromptBuilder::cleanReply($full, $me), $styleFp);
-                $wrongTone = PromptBuilder::laughs($reply) || ($intent === '' && PromptBuilder::decides($reply));
-                if (!$sensitive || !$wrongTone || $attempt === 1) {
+                $wrongTone = $sensitive && (PromptBuilder::laughs($reply) || ($intent === '' && PromptBuilder::decides($reply)));
+                if ((!$wrongTone && !PromptBuilder::echoes($reply, $answering)) || $attempt === 1) {
                     break;
                 }
-                self::event('reset', ['reason' => 'tone']);
+                self::event('reset', ['reason' => $wrongTone ? 'tone' : 'echo']);
             }
             if ($reply === '') {
                 throw new RuntimeException('llm_empty');

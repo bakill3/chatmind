@@ -102,3 +102,10 @@ test('Prompt: personal questions are not answered for the user, loops are trimme
     $withIntent = PromptBuilder::build(ctx(['incoming' => 'do you love me?', 'intent' => 'say yes', 'sensitive' => true]));
     T::ok(!str_contains($withIntent[1]['content'], 'has not decided'), 'an intent lets the reply decide');
 });
+
+test('Prompt: the reply names the message it answers; echoes are caught', function () {
+    $prompt = PromptBuilder::build(ctx(['incoming' => 'are we still on?']));
+    T::contains('do not repeat it', $prompt[1]['content']);
+    T::ok(PromptBuilder::echoes('are we still on for saturday 🏔️', 'Are we still on for Saturday? 🏔️'));
+    T::ok(!PromptBuilder::echoes('yesss obviously, 7am?', 'Are we still on for Saturday? 🏔️'));
+});

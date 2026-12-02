@@ -222,9 +222,22 @@ final class PromptBuilder
             // Repeated here on purpose: small models follow the last instruction far better than the system prompt.
             $user .= "This is a personal question and {$me} has not decided the answer. Do not say yes or no, do not agree or refuse, and do not mention anything that is not in the conversation above. Take the question seriously and keep it open, or gently ask what made them think about it.\n\n";
         }
-        $user .= $incoming !== ''
-            ? "Write {$me}'s reply."
-            : "Write {$me}'s next message, continuing the conversation naturally.";
+        // Name the message being answered: with only "continue the conversation", small models
+        // often repeat the other person's last line instead of answering it.
+        $last = null;
+        for ($i = count($ctx['history']) - 1; $incoming === '' && $i >= 0; $i--) {
+            if ($ctx['history'][$i]['kind'] === 'text') {
+                $last = $ctx['history'][$i];
+                break;
+            }
+        }
+        if ($incoming !== '') {
+            $user .= "Write {$me}'s reply. Answer the message, do not repeat it.";
+        } elseif ($last !== null && $last['sender'] !== $me) {
+            $user .= "Write {$me}'s reply to {$last['sender']}'s last message (\"" . self::clip(self::oneLine($last['body']), 200) . "\"). Answer it, do not repeat it.";
+        } else {
+            $user .= "Write {$me}'s next message, continuing the conversation naturally.";
+        }
 
         return [
             ['role' => 'system', 'content' => trim(implode("\n", $sys))],
@@ -281,6 +294,21 @@ TXT;
     public static function laughs(string $text): bool
     {
         return (bool) preg_match('/\b(?:a?(?:ha){2,}h?|(?:he){2,}|k{3,}|(?:rs){2,}|lol|lmao|jaja|ahah\w*)\b|😂|🤣|😆|😹/iu', $text);
+    }
+
+    /** Is the draft just the message being answered, repeated back? */
+    public static function echoes(string $reply, string $answering): bool
+    {
+        $words = static function (string $s): array {
+            preg_match_all('/[\p{L}\p{N}]+/u', mb_strtolower($s), $m);
+            return array_unique($m[0]);
+        };
+        $a = $words($reply);
+        $b = $words($answering);
+        if (!$a || !$b) {
+            return false;
+        }
+        return count(array_intersect($a, $b)) / count(array_unique(array_merge($a, $b))) >= 0.7;
     }
 
     /** Drop sentences a looping model already wrote ("É quando... É quando... É quando..."). */
