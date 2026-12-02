@@ -153,3 +153,58 @@ test('Parser: iOS system lines attributed to the chat name are dropped', functio
     T::eq(['Alice', 'Bob'], $r['participants'], 'the group name is not a participant');
     T::eq(['text', 'media', 'text'], array_column($r['messages'], 'kind'), 'media markers with LRM are kept');
 });
+
+/** Encode text the way Meta's export does: each UTF-8 byte as a Latin-1 char. */
+function meta_mojibake(string $s): string
+{
+    return mb_convert_encoding($s, 'UTF-8', 'ISO-8859-1');
+}
+
+test('Parser: Instagram / Messenger export (mojibake, ordering, system lines, media)', function () {
+    $json = [
+        'participants' => [['name' => 'Sam'], ['name' => meta_mojibake('João')]],
+        'title' => 'Sam',
+        'thread_path' => 'inbox/sam_123',
+        'messages' => [ // newest first, as Meta exports them
+            ['sender_name' => 'Sam', 'timestamp_ms' => 1717000400000, 'content' => 'she reacted badly to the news'],
+            ['sender_name' => 'Sam', 'timestamp_ms' => 1717000300000, 'content' => meta_mojibake('Reacted 😂 to your message')],
+            ['sender_name' => meta_mojibake('João'), 'timestamp_ms' => 1717000200000, 'photos' => [['uri' => 'x.jpg']]],
+            ['sender_name' => 'Sam', 'timestamp_ms' => 1717000100000, 'content' => 'Liked a message'],
+            ['sender_name' => meta_mojibake('João'), 'timestamp_ms' => 1717000000000, 'content' => meta_mojibake('olá 😂 tudo bem?')],
+        ],
+    ];
+    $r = Parser::parseInstagram([$json]);
+    T::eq('instagram', $r['source']);
+    T::eq('Sam', $r['title_hint']);
+    T::eq(['João', 'Sam'], $r['participants'], 'names decoded, ordered by first message');
+    T::eq(3, count($r['messages']), 'reactions and likes are dropped');
+    T::eq('olá 😂 tudo bem?', $r['messages'][0]['body'], 'mojibake reversed, oldest first');
+    T::eq('media', $r['messages'][1]['kind']);
+    T::eq('she reacted badly to the news', $r['messages'][2]['body'], 'normal text mentioning "reacted" is kept');
+    T::eq(date('Y-m-d H:i:s', 1717000000), $r['messages'][0]['sent_at']);
+    T::ok(Parser::isMetaExport($json));
+    T::eq(false, Parser::isMetaExport(['name' => 'x', 'messages' => [['type' => 'message', 'from' => 'a']]]), 'Telegram is not mistaken for Meta');
+});
+
+test('Parser: fixMetaText leaves normal UTF-8 alone', function () {
+    T::eq('olá 😂', Parser::fixMetaText('olá 😂'));
+    T::eq('plain ascii', Parser::fixMetaText('plain ascii'));
+});
+
+test('Parser: Instagram zip with a long thread split across files', function () {
+    if (!class_exists(ZipArchive::class)) {
+        return;
+    }
+    $mk = fn (array $msgs) => json_encode(['participants' => [['name' => 'A'], ['name' => 'B']], 'title' => 'B', 'thread_path' => 'inbox/b_1', 'messages' => $msgs]);
+    $zipPath = sys_get_temp_dir() . '/cm-ig-' . bin2hex(random_bytes(4)) . '.zip';
+    $zip = new ZipArchive();
+    $zip->open($zipPath, ZipArchive::CREATE);
+    $zip->addFromString('messages/inbox/b_1/message_1.json', $mk([['sender_name' => 'B', 'timestamp_ms' => 3000, 'content' => 'third'], ['sender_name' => 'A', 'timestamp_ms' => 2000, 'content' => 'second']]));
+    $zip->addFromString('messages/inbox/b_1/message_2.json', $mk([['sender_name' => 'A', 'timestamp_ms' => 1000, 'content' => 'first']]));
+    $zip->addFromString('messages/inbox/other_9/message_1.json', $mk([['sender_name' => 'Z', 'timestamp_ms' => 1, 'content' => 'other thread']]));
+    $zip->close();
+    $r = Parser::parseFile($zipPath, 'instagram-b.zip');
+    unlink($zipPath);
+    T::eq(['first', 'second', 'third'], array_column($r['messages'], 'body'), 'files merged and sorted; other threads ignored');
+    T::eq('instagram', $r['source']);
+});

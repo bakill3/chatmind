@@ -13,11 +13,12 @@ use RuntimeException;
  *    iOS "[31/12/24, 21:41:05] Name: hi"), 12h or 24h clocks, any date order
  *  - WhatsApp .zip exports (the chat .txt is extracted, media is ignored)
  *  - Telegram Desktop JSON exports (result.json)
+ *  - Instagram / Facebook Messenger exports (message_N.json, or a .zip of one thread)
  *  - Plain "Name: message" transcripts
  *
  * Output shape:
  *  [
- *    'source'       => 'whatsapp'|'telegram'|'generic',
+ *    'source'       => 'whatsapp'|'telegram'|'instagram'|'generic',
  *    'title_hint'   => ?string   (name found in the export's filename/metadata),
  *    'participants' => string[]  (ordered by first appearance),
  *    'messages'     => list<array{sender:string, body:string, kind:string, sent_at:?string}>,
@@ -65,14 +66,17 @@ final class Parser
     {
         $ext = strtolower(pathinfo($originalName, PATHINFO_EXTENSION));
         if ($ext === 'zip') {
-            [$raw, $innerName] = self::readZip($path);
-            return self::parseText($raw, $innerName !== '_chat.txt' ? $innerName : $originalName);
+            $entry = self::readZip($path);
+            if ($entry['type'] === 'meta') {
+                return self::parseInstagram($entry['parts']);
+            }
+            return self::parseText($entry['raw'], $entry['name'] !== '_chat.txt' ? $entry['name'] : $originalName);
         }
         $raw = (string) file_get_contents($path);
         if ($ext === 'json' || (ltrim($raw)[0] ?? '') === '{') {
             $json = json_decode(self::toUtf8($raw), true);
             if (is_array($json)) {
-                return self::parseTelegram($json);
+                return self::isMetaExport($json) ? self::parseInstagram([$json]) : self::parseTelegram($json);
             }
         }
         return self::parseText($raw, $originalName);
@@ -218,6 +222,106 @@ final class Parser
         ];
     }
 
+    /** Instagram / Facebook Messenger "Download your information" thread files. */
+    public static function isMetaExport(array $json): bool
+    {
+        return isset($json['participants'], $json['messages']) && is_array($json['messages'])
+            && (isset($json['messages'][0]['sender_name']) || isset($json['thread_path']));
+    }
+
+    /**
+     * Parse one Meta (Instagram or Messenger) conversation, possibly split across
+     * message_1.json, message_2.json… Each file lists messages newest-first.
+     *
+     * @param list<array> $parts decoded JSON of each message_N.json of ONE thread
+     */
+    public static function parseInstagram(array $parts): array
+    {
+        $rows = [];
+        $title = null;
+        foreach ($parts as $json) {
+            if (!self::isMetaExport($json)) {
+                continue;
+            }
+            $title ??= isset($json['title']) ? self::fixMetaText((string) $json['title']) : null;
+            foreach ($json['messages'] as $msg) {
+                if (!isset($msg['sender_name'])) {
+                    continue;
+                }
+                $rows[] = $msg;
+            }
+        }
+        // Oldest first; stable across file boundaries.
+        usort($rows, static fn ($a, $b) => ($a['timestamp_ms'] ?? 0) <=> ($b['timestamp_ms'] ?? 0));
+
+        $messages = [];
+        $participants = [];
+        foreach ($rows as $msg) {
+            $sender = self::cleanName(self::fixMetaText((string) $msg['sender_name']));
+            $content = isset($msg['content']) && is_string($msg['content']) ? trim(self::fixMetaText($msg['content'])) : '';
+            $kind = 'text';
+            if ($content === '' || self::isMetaSystemText($content)) {
+                $mediaKey = null;
+                foreach (['photos' => 'photo', 'videos' => 'video', 'audio_files' => 'audio', 'gifs' => 'gif', 'sticker' => 'sticker', 'files' => 'file', 'share' => 'link'] as $key => $label) {
+                    if (!empty($msg[$key])) {
+                        $mediaKey = $label;
+                        break;
+                    }
+                }
+                if ($mediaKey === null) {
+                    continue; // reactions, "liked a message", unsent notices…
+                }
+                $kind = 'media';
+                $content = $mediaKey === 'link' && !empty($msg['share']['link']) ? (string) $msg['share']['link'] : '[' . $mediaKey . ']';
+                if ($mediaKey === 'link') {
+                    $kind = 'text';
+                }
+            }
+            $ts = isset($msg['timestamp_ms']) ? intdiv((int) $msg['timestamp_ms'], 1000) : null;
+            $participants[$sender] = true;
+            $messages[] = [
+                'sender' => $sender,
+                'body' => $content,
+                'kind' => $kind,
+                'sent_at' => $ts ? date('Y-m-d H:i:s', $ts) : null,
+            ];
+            if (count($messages) >= self::MAX_MESSAGES) {
+                break;
+            }
+        }
+        if (!$messages) {
+            throw new RuntimeException('parse_failed');
+        }
+        return [
+            'source' => 'instagram',
+            'title_hint' => $title,
+            'participants' => array_keys($participants),
+            'messages' => $messages,
+        ];
+    }
+
+    /**
+     * Meta exports UTF-8 text as if each byte were a Latin-1 character
+     * ("olÃ¡", "ðŸ˜‚"). Reverse that when the result is valid UTF-8.
+     */
+    public static function fixMetaText(string $s): string
+    {
+        if (!preg_match('/[\x{0080}-\x{00FF}]/u', $s) || preg_match('/[^\x{0000}-\x{00FF}]/u', $s)) {
+            return $s;
+        }
+        $bytes = mb_convert_encoding($s, 'ISO-8859-1', 'UTF-8');
+        return mb_check_encoding($bytes, 'UTF-8') ? $bytes : $s;
+    }
+
+    private static function isMetaSystemText(string $s): bool
+    {
+        // Only Meta's own generated sentences, never ordinary messages that mention "reacted".
+        return (bool) preg_match(
+            '/^(?:[^.!?]{0,60} )?(?:liked a message|reacted .{1,12} to (?:your|a) message|sent an attachment\.?|unsent a message|gostou de uma mensagem|reagiu .{1,12} à (?:tua|sua|uma) mensagem|enviou um anexo\.?|anulou o envio de uma mensagem)$/iu',
+            trim($s)
+        );
+    }
+
     /** Fallback for transcripts without timestamps: "Name: message" per line. */
     public static function parseGeneric(string $text): array
     {
@@ -352,7 +456,13 @@ final class Parser
         return trim($out);
     }
 
-    /** @return array{0:string,1:string} raw text, inner filename */
+    /**
+     * Find the conversation inside an archive:
+     *  - WhatsApp: the first .txt file
+     *  - Instagram / Messenger: every message_N.json in the same folder as the first one
+     *
+     * @return array{type:'text',raw:string,name:string}|array{type:'meta',parts:list<array>}
+     */
     private static function readZip(string $path): array
     {
         if (!class_exists(\ZipArchive::class)) {
@@ -362,16 +472,39 @@ final class Parser
         if ($zip->open($path) !== true) {
             throw new RuntimeException('parse_failed');
         }
+        $limit = 200 * 1024 * 1024;
         try {
+            $metaDir = null;
+            $metaFiles = [];
             for ($i = 0; $i < $zip->numFiles; $i++) {
                 $stat = $zip->statIndex($i);
-                $name = basename((string) ($stat['name'] ?? ''));
-                if (strtolower(pathinfo($name, PATHINFO_EXTENSION)) === 'txt' && ($stat['size'] ?? 0) < 200 * 1024 * 1024) {
+                $full = (string) ($stat['name'] ?? '');
+                $name = basename($full);
+                if (($stat['size'] ?? 0) > $limit) {
+                    continue;
+                }
+                if (strtolower(pathinfo($name, PATHINFO_EXTENSION)) === 'txt') {
                     $data = $zip->getFromIndex($i);
                     if ($data !== false) {
-                        return [$data, $name];
+                        return ['type' => 'text', 'raw' => $data, 'name' => $name];
                     }
                 }
+                if (preg_match('/^message_\d+\.json$/', $name)) {
+                    $metaDir ??= dirname($full);
+                    if (dirname($full) === $metaDir) {
+                        $metaFiles[] = $i;
+                    }
+                }
+            }
+            $parts = [];
+            foreach ($metaFiles as $i) {
+                $json = json_decode((string) $zip->getFromIndex($i), true);
+                if (is_array($json)) {
+                    $parts[] = $json;
+                }
+            }
+            if ($parts) {
+                return ['type' => 'meta', 'parts' => $parts];
             }
         } finally {
             $zip->close();
