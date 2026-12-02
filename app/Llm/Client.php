@@ -138,7 +138,8 @@ final class Client
             'temperature' => (float) ($options['temperature'] ?? 0.8),
             'max_tokens' => (int) ($options['max_tokens'] ?? Config::int('LLM_MAX_TOKENS', 1500)),
             'stream' => $stream,
-        ] + (isset($options['json']) ? ['response_format' => ['type' => 'json_object']] : [])
+        ] + (isset($options['seed']) ? ['seed' => (int) $options['seed']] : [])
+          + (isset($options['json']) ? ['response_format' => ['type' => 'json_object']] : [])
           + (($options['think'] ?? true) === false && $this->canSkipThinking() ? ['reasoning_effort' => 'none'] : []);
     }
 
