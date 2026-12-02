@@ -5,6 +5,7 @@ namespace ChatMind\Lab;
 
 use ChatMind\Chat\Analyzer;
 use ChatMind\Chat\Drafter;
+use ChatMind\Chat\Examples;
 use ChatMind\Chat\Profile;
 use ChatMind\Chat\PromptBuilder;
 use ChatMind\Database;
@@ -24,7 +25,7 @@ use ChatMind\Llm\Client;
  */
 final class Runner
 {
-    public const VARIANTS = ['naive', 'full', 'no-retrieval', 'no-habits', 'no-polish', 'no-retry'];
+    public const VARIANTS = ['naive', 'full', 'no-retrieval', 'no-habits', 'no-polish', 'no-retry', 'v2', 'v2-rerank', 'v2-rerank-no-crosschat'];
 
     /** Words and phrases chat models overuse; flagged only if the user rarely writes them. */
     private const AI_TELLS = [
@@ -40,7 +41,12 @@ final class Runner
         $judge = self::judge($data);
         $globalFp = Profile::measure($userId, $data['cutoff'])['fingerprint'];
         $tracks = $opt['tracks'] ?? ['open', 'intent'];
-        $ablate = str_starts_with($variant, 'no-') ? [substr($variant, 3)] : [];
+        // v2 = cross-chat style examples + copy stripping; "-rerank" adds 4 candidates
+        // ranked by a separate character-level scorer; "-no-X" switches a stage off.
+        $v2 = str_starts_with($variant, 'v2');
+        $ablate = $v2 ? (preg_match('/-no-([a-z]+)$/', $variant, $mm) ? [$mm[1]] : []) : (str_starts_with($variant, 'no-') ? [substr($variant, 3)] : []);
+        $rerank = str_contains($variant, 'rerank') ? self::reranker($data) : null;
+        $pools = $v2 ? self::pools($chats, $data['cutoff']) : [];
         $seed = (int) ($opt['seed'] ?? 7);
 
         $pdo = Database::pdo();
@@ -86,8 +92,11 @@ final class Runner
                             'chat_fp' => Analyzer::fingerprint(Analyzer::analyze($before), $me),
                             'global_fp' => $globalFp,
                             'ablate' => $ablate,
+                            'pool' => $v2 ? self::poolExcept($pools, (int) $c['conv']) : [],
                         ]);
-                        $out = Drafter::write($client, $d, 0.8, null, null, ['seed' => $seed]);
+                        $out = $rerank
+                            ? Drafter::best($client, $d, 0.8, 4, static fn (string $t) => $rerank->prob($t), ['seed' => $seed])
+                            : Drafter::write($client, $d, 0.8, null, null, ['seed' => $seed]);
                         $draft = $out['reply'];
                         $attempts = $out['attempts'];
                     }
@@ -109,6 +118,48 @@ final class Runner
         $summary['judge'] = self::validity($judge, $data, $chats);
         $pdo->prepare('UPDATE eval_runs SET summary_json = ? WHERE id = ?')->execute([json_encode($summary), $runId]);
         return ['run_id' => $runId] + $summary;
+    }
+
+    /**
+     * Production-style reranker: character + shape features only, trained on the user's
+     * pre-cutoff messages against other people's. It never sees naive drafts or word
+     * features, so it is a different model from the evaluation judge; a gain it brings
+     * is not the judge grading its own preferences.
+     */
+    public static function reranker(array $data): Judge
+    {
+        $mine = $data['train']['mine'];
+        $others = $data['train']['others'];
+        $samples = [];
+        foreach ($mine as $t) {
+            $samples[] = [$t, 1, 1.0];
+        }
+        foreach ($others as $t) {
+            $samples[] = [$t, 0, count($mine) / max(1, count($others))];
+        }
+        return Judge::train($samples, 23, ['c', 's']);
+    }
+
+    /** Per-chat (them -> me) pairs from before the cutoff, for cross-chat retrieval. */
+    public static function pools(array $chats, string $cutoff): array
+    {
+        $out = [];
+        foreach ($chats as $id => $chat) {
+            $msgs = array_values(array_filter($chat['msgs'], static fn ($m) => ($m['sent_at'] ?? '') !== '' && $m['sent_at'] < $cutoff));
+            $out[$id] = array_map(static fn ($p) => $p + ['conv' => $id], Examples::pairs($msgs, $chat['me']));
+        }
+        return $out;
+    }
+
+    private static function poolExcept(array $pools, int $conv): array
+    {
+        $all = [];
+        foreach ($pools as $id => $pairs) {
+            if ($id !== $conv) {
+                array_push($all, ...$pairs);
+            }
+        }
+        return $all;
     }
 
     /** Train the authorship judge on pre-cutoff data only. */
