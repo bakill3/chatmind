@@ -673,10 +673,21 @@
           if (!data) continue;
           const msg = JSON.parse(data);
           if (event === 'error') throw new Error(msg.error);
+          if (event === 'reset') {
+            // The server discarded a draft (wrong tone for a personal message) and is writing a new one.
+            text = '';
+            started = false;
+            outText.innerHTML = `<span class="placeholder">${esc(t('thinking'))}</span>`;
+            continue;
+          }
           if (event === 'done') {
             last = { ...payload, reply: msg.reply, model: msg.model };
             outText.textContent = msg.reply;
-            outMeta.textContent = t('reply_meta', { model: msg.model, temp: payload.creativity + '%' });
+            outMeta.textContent = [
+              t('reply_meta', { model: msg.model, temp: payload.creativity + '%' }),
+              msg.score ? t('reply_score', { n: msg.score }) : '',
+              msg.sensitive ? t('reply_sensitive') : '',
+            ].filter(Boolean).join(' · ');
           } else if (msg.delta) {
             if (!started) { started = true; outText.textContent = ''; }
             text += msg.delta;
@@ -727,7 +738,8 @@
     try {
       const data = await api(`/api/c/${convId}/replies`, {
         method: 'POST',
-        body: { reply, status, incoming: last?.incoming || incomingEl.value, tone: last?.tone, model: last?.model },
+        // Send the untouched draft too: if it was edited, the server learns from the difference.
+        body: { reply, status, incoming: last?.incoming || incomingEl.value, tone: last?.tone, model: last?.model, original: last?.reply },
       });
       if (status === 'approved') {
         toast(t('approved'));

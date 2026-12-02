@@ -5,6 +5,7 @@ namespace ChatMind\Controllers;
 
 use ChatMind\Chat\Analyzer;
 use ChatMind\Chat\Conversations;
+use ChatMind\Chat\Examples;
 use ChatMind\Chat\Personas;
 use ChatMind\Chat\Profile;
 use ChatMind\Chat\PromptBuilder;
@@ -44,11 +45,32 @@ final class ReplyController
         $history = Conversations::messages($c['id'], 200);
         $approved = Conversations::replies($c['id'], 'approved', 5);
 
+        // What is being answered: the pasted message, or the latest one from them.
+        $answering = $incoming;
+        if ($answering === '') {
+            for ($i = count($history) - 1; $i >= 0; $i--) {
+                if ($history[$i]['sender'] !== $me && $history[$i]['kind'] === 'text') {
+                    $answering = (string) $history[$i]['body'];
+                    break;
+                }
+            }
+        }
+        $all = Conversations::allMessages($c['id']);
+        $similar = Examples::similar($answering, Examples::pairs($all, $me), 6);
+        $vocab = PromptBuilder::vocabulary($all, $me);
+        $sensitive = PromptBuilder::isSensitive($answering);
+        $fingerprint = $c['stats'] ? Analyzer::fingerprint($c['stats'], $me) : null;
+        $globalFp = Profile::fingerprint($user['id']);
+        $styleFp = ($fingerprint && $fingerprint['messages'] >= 40) ? $fingerprint : ($globalFp ?? $fingerprint);
+
         $prompt = PromptBuilder::build([
             'me' => $me,
             'others' => $others,
-            'fingerprint' => $c['stats'] ? Analyzer::fingerprint($c['stats'], $me) : null,
-            'global_fingerprint' => Profile::fingerprint($user['id']),
+            'similar' => $similar,
+            'sensitive' => $sensitive,
+            'rejected' => Conversations::replies($c['id'], 'rejected', 4),
+            'fingerprint' => $fingerprint,
+            'global_fingerprint' => $globalFp,
             'persona' => Profile::persona($user['id']),
             'profile' => $c['profile'],
             'history' => $history,
@@ -68,19 +90,27 @@ final class ReplyController
         self::startStream();
 
         $client = new Client($user['llm_model'] ?: null);
-        $started = false;
         try {
-            $full = $client->stream($prompt, ['temperature' => $temperature], static function (string $delta) use (&$started): void {
-                if (!$started) {
-                    $delta = ltrim($delta);
-                    if ($delta === '') {
-                        return;
+            $reply = '';
+            // Personal messages get one automatic retry if the model laughs anyway.
+            for ($attempt = 0; $attempt < 2; $attempt++) {
+                $started = false;
+                $full = $client->stream($prompt, ['temperature' => $attempt ? max(0.3, $temperature - 0.3) : $temperature], static function (string $delta) use (&$started): void {
+                    if (!$started) {
+                        $delta = ltrim($delta);
+                        if ($delta === '') {
+                            return;
+                        }
+                        $started = true;
                     }
-                    $started = true;
+                    self::event(null, ['delta' => $delta]);
+                });
+                $reply = PromptBuilder::polish(PromptBuilder::cleanReply($full, $me), $styleFp);
+                if (!$sensitive || !PromptBuilder::laughs($reply) || $attempt === 1) {
+                    break;
                 }
-                self::event(null, ['delta' => $delta]);
-            });
-            $reply = PromptBuilder::cleanReply($full, $me);
+                self::event('reset', ['reason' => 'tone']);
+            }
             if ($reply === '') {
                 throw new RuntimeException('llm_empty');
             }
@@ -89,6 +119,9 @@ final class ReplyController
                 'model' => $client->model(),
                 'temperature' => $temperature,
                 'tone' => $tone,
+                'score' => PromptBuilder::styleScore($reply, $styleFp, $vocab),
+                'sensitive' => $sensitive,
+                'examples' => count($similar),
             ]);
         } catch (RuntimeException $e) {
             self::event('error', ['error' => self::errorMessage($e->getMessage())]);
@@ -120,7 +153,8 @@ final class ReplyController
             mb_substr($reply, 0, 4000),
             $status,
             isset($in['tone']) ? mb_substr((string) $in['tone'], 0, 20) : null,
-            isset($in['model']) ? mb_substr((string) $in['model'], 0, 120) : null
+            isset($in['model']) ? mb_substr((string) $in['model'], 0, 120) : null,
+            isset($in['original']) ? mb_substr((string) $in['original'], 0, 4000) : null
         );
         Response::json(['ok' => true, 'id' => $id, 'status' => $status, 'incoming' => $incoming, 'reply' => $reply]);
     }

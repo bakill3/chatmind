@@ -77,15 +77,13 @@ final class PromptBuilder
             } elseif ($fp['emoji_pct'] < 5) {
                 $sys[] = '- Almost never uses emoji. Do not add any.';
             }
-            if ($fp['laugh']) {
-                $sys[] = "- Laughs by writing \"{$fp['laugh']}\".";
+            if ($fp['laugh'] && empty($ctx['sensitive'])) {
+                $sys[] = "- When something is actually funny, laughs by writing \"{$fp['laugh']}\". Don't laugh otherwise.";
             }
             if ($fp['exclaim_pct'] >= 30) {
                 $sys[] = '- Uses exclamation marks a lot.';
             }
-            if ($fp['phrases']) {
-                $sys[] = '- Openers they sometimes use (only if natural, never forced): "' . implode('", "', array_slice($fp['phrases'], 0, 4)) . '".';
-            }
+            $sys[] = 'These are tendencies, not rules: the real replies below matter more than this list.';
         }
 
         $persona = $ctx['persona'] ?? null;
@@ -115,17 +113,27 @@ final class PromptBuilder
             }
         }
 
-        $swear = $ctx['allow_swear'] && ($fp['swears'] ?? false);
+        $sensitive = !empty($ctx['sensitive']);
+        $swear = $ctx['allow_swear'] && ($fp['swears'] ?? false) && !$sensitive;
         $sys[] = '';
         $sys[] = 'Rules:';
         $sys[] = '- Output ONLY the message text to send. No quotes, no name prefix, no explanations, no options.';
         $sys[] = '- Never mention being an AI or assistant.';
         $sys[] = '- Do not invent facts, plans, or commitments. If you lack context, keep it open or ask one short question.';
         $sys[] = '- When invited somewhere, do not decide for me: ask about day/time/place or suggest 1-2 options.';
+        $sys[] = "- Only use slang, nicknames and expressions that appear in {$me}'s own messages. Never add generic ones like \"man\", \"bro\", \"dude\" or \"just sayin'\".";
+        $sys[] = '- Respond to what the message actually says. Match the emotional weight of the moment.';
         $sys[] = $swear ? '- Casual swearing is fine if it fits naturally.' : '- No swearing.';
 
         $tone = in_array($ctx['tone'], self::TONES, true) ? $ctx['tone'] : 'match';
-        if (isset(self::TONE_RULES[$tone])) {
+        if ($sensitive) {
+            // A personal question beats any playful tone setting.
+            $sys[] = '- This message is personal or emotional. Answer sincerely and kindly, the way ' . $me . ' writes when something matters. No jokes, no laughing, no sarcasm, no brushing it off.';
+            if (trim($ctx['intent']) === '') {
+                // Without the user's intent, never answer a feelings or relationship question for them.
+                $sys[] = '- Do NOT answer yes or no, do not say what ' . $me . ' feels, and do not promise anything. Acknowledge that it is a real question and keep it open: show you take it seriously, or gently ask what made them think about it.';
+            }
+        } elseif (isset(self::TONE_RULES[$tone])) {
             $sys[] = '- Tone: ' . self::TONE_RULES[$tone];
         }
         if ($ctx['length'] === 'shorter') {
@@ -149,24 +157,55 @@ final class PromptBuilder
             $sys[] = 'If a technique conflicts with my voice, my voice wins.';
         }
 
+        // Examples, strongest signal first: approved replies, then real replies to
+        // similar messages, then approvals from other chats, then recent exchanges.
         $examples = [];
-        foreach (array_slice($ctx['approved'], 0, 5) as $a) {
-            $examples[] = ['them' => $a['incoming'], 'me' => $a['reply']];
+        $seen = [];
+        $add = static function (string $them, string $mine) use (&$examples, &$seen): void {
+            $key = mb_strtolower(trim($mine));
+            if ($key === '' || isset($seen[$key])) {
+                return;
+            }
+            $seen[$key] = true;
+            $examples[] = ['them' => $them, 'me' => $mine];
+        };
+        foreach (array_slice($ctx['approved'], 0, 4) as $a) {
+            $add($a['incoming'], $a['reply']);
         }
-        // Replies approved in other chats still show how this person talks.
-        foreach (array_slice($ctx['approved_elsewhere'] ?? [], 0, max(0, 6 - count($examples))) as $a) {
-            $examples[] = ['them' => $a['incoming'], 'me' => $a['reply']];
+        foreach (array_slice($ctx['similar'] ?? [], 0, 6) as $p) {
+            $add($p['them'], $p['me']);
         }
-        foreach (self::minePairs($ctx['history'], $me, 5 - min(5, count($examples))) as $pair) {
-            $examples[] = $pair;
+        foreach (array_slice($ctx['approved_elsewhere'] ?? [], 0, 2) as $a) {
+            $add($a['incoming'], $a['reply']);
+        }
+        foreach (self::minePairs($ctx['history'], $me, max(0, 10 - count($examples))) as $pair) {
+            $add($pair['them'], $pair['me']);
         }
         if ($examples) {
             $sys[] = '';
-            $sys[] = "Examples of how {$me} actually replies:";
-            foreach ($examples as $ex) {
+            $sys[] = "Real replies {$me} sent (copy this voice, not the content):";
+            foreach (array_slice($examples, 0, 10) as $ex) {
                 $sys[] = 'Them: ' . self::clip(self::oneLine($ex['them']), 220);
-                $sys[] = "{$me}: " . self::clip(self::oneLine($ex['me']), 220);
+                $sys[] = "{$me}: " . self::clip(self::oneLine($ex['me']), 260);
                 $sys[] = '';
+            }
+        }
+        // Drafts the user fixed by hand: the clearest signal of what the model gets wrong.
+        $edits = array_slice(array_values(array_filter($ctx['approved'] ?? [], static fn ($r) => !empty($r['original']))), 0, 4);
+        if ($edits) {
+            $sys[] = "Drafts {$me} corrected before sending (learn from the difference):";
+            foreach ($edits as $r) {
+                $sys[] = 'Draft: ' . self::clip(self::oneLine($r['original']), 160);
+                $sys[] = "{$me} changed it to: " . self::clip(self::oneLine($r['reply']), 160);
+                $sys[] = '';
+            }
+        }
+        // Drafts the user marked "not like me": show what to avoid.
+        $rejected = array_slice($ctx['rejected'] ?? [], 0, 4);
+        if ($rejected) {
+            $sys[] = "Drafts {$me} rejected as not sounding like them (avoid this style):";
+            foreach ($rejected as $r) {
+                $sys[] = '- ' . self::clip(self::oneLine($r['reply']), 160);
             }
         }
 
@@ -230,6 +269,111 @@ TXT;
         }
         $data = json_decode(substr($text, $start, $end - $start + 1), true);
         return is_array($data) ? $data : null;
+    }
+
+    private const SENSITIVE_RE = '/\b(?:love|in love|together|relationship|feelings|feel about|like me|miss you|closer|date me|be with you|marry|kiss|sorry|apologi[sz]e|forgive|hurt|sad|upset|crying|cry|depressed|anxious|lonely|broke up|break up|breakup|died|passed away|funeral|sick|hospital|cancer|pregnant|divorce|fired|lost my job|need to talk|can we talk|honest with you|amo|amor|gosto de ti|gostas de mim|juntos|rela[cç][aã]o|namorar|saudades|sentimentos|desculpa|perdoa|magoei|magoaste|magoad[oa]|triste|chorar|chorei|deprimid[oa]|ansios[oa]|sozinh[oa]|acab[aá]mos|termin[aá]mos|morreu|faleceu|funeral|doente|hospital|gr[aá]vida|div[oó]rcio|despedid[oa]|precisamos de falar|podemos falar)\b/iu';
+
+    /** Laughter or mocking markers that don't belong in a reply to something personal. */
+    public static function laughs(string $text): bool
+    {
+        return (bool) preg_match('/\b(?:a?(?:ha){2,}h?|(?:he){2,}|k{3,}|(?:rs){2,}|lol|lmao|jaja|ahah\w*)\b|😂|🤣|😆|😹/iu', $text);
+    }
+
+    /** Personal or emotional messages switch off jokes, laughter and swearing. */
+    public static function isSensitive(string $text): bool
+    {
+        return (bool) preg_match(self::SENSITIVE_RE, $text);
+    }
+
+    /**
+     * Apply the user's mechanical habits the model tends to miss:
+     * lowercase starts, no final period, no emoji for people who never use them.
+     */
+    public static function polish(string $reply, ?array $fp): string
+    {
+        if (!$fp) {
+            return $reply;
+        }
+        $lines = preg_split('/\R/u', $reply) ?: [$reply];
+        foreach ($lines as &$line) {
+            $line = rtrim($line);
+            if ($fp['emoji_pct'] <= 2) {
+                $line = trim(preg_replace('/[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}\x{1F1E6}-\x{1F1FF}\x{FE0F}\x{200D}]/u', '', $line) ?? $line);
+            }
+            if ($fp['ends_period_pct'] <= 5 && preg_match('/[^.]\.$/u', $line)) {
+                $line = mb_substr($line, 0, -1);
+            }
+            // Lowercase the first letter, but keep "I", "I'm" and proper-looking words alone.
+            if ($fp['lowercase_start_pct'] >= 80 && preg_match('/^(\p{Lu})(\p{Ll}[^\s]*)/u', $line, $m) && !preg_match("/^I(?:'|’|\s|$)/u", $line)) {
+                $line = mb_strtolower($m[1]) . mb_substr($line, 1);
+            }
+        }
+        unset($line);
+        return trim(implode("\n", array_filter($lines, static fn ($l) => $l !== '')));
+    }
+
+    /**
+     * 0-100: how closely a draft matches the measured habits and vocabulary.
+     * Shown next to every reply so obviously off drafts are easy to spot.
+     *
+     * @param array<string,true> $vocab words the user has actually written
+     */
+    public static function styleScore(string $reply, ?array $fp, array $vocab): int
+    {
+        if (!$fp || trim($reply) === '') {
+            return 0;
+        }
+        $lines = array_values(array_filter(array_map('trim', preg_split('/\R/u', $reply) ?: []), static fn ($l) => $l !== ''));
+        preg_match_all('/\p{L}[\p{L}\'’]*/u', mb_strtolower($reply), $wm);
+        $words = $wm[0];
+        $perMsg = count($words) / max(1, count($lines));
+        $len = exp(-abs(log(($perMsg + 1) / ($fp['avg_words'] + 1))));
+
+        $lowerShare = 0;
+        $periodShare = 0;
+        foreach ($lines as $l) {
+            if (preg_match('/^\p{Ll}/u', $l)) {
+                $lowerShare++;
+            }
+            if (preg_match('/[^.]\.$/u', $l)) {
+                $periodShare++;
+            }
+        }
+        $lowerShare /= max(1, count($lines));
+        $periodShare /= max(1, count($lines));
+        $casing = 1 - abs($lowerShare - $fp['lowercase_start_pct'] / 100);
+        $period = 1 - abs($periodShare - $fp['ends_period_pct'] / 100);
+        $hasEmoji = preg_match('/[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}]/u', $reply) ? 1 : 0;
+        $emoji = 1 - abs($hasEmoji - min(1, $fp['emoji_pct'] / 50));
+
+        // Words the user has never written (invented slang, overly formal words) cost the most.
+        $known = 1.0;
+        if ($vocab && $words) {
+            $hits = 0;
+            foreach ($words as $w) {
+                if (isset($vocab[$w]) || mb_strlen($w) <= 2) {
+                    $hits++;
+                }
+            }
+            $known = $hits / count($words);
+        }
+        $score = 0.22 * $len + 0.12 * $casing + 0.10 * $period + 0.10 * $emoji + 0.46 * $known;
+        return (int) round(100 * max(0, min(1, $score)));
+    }
+
+    /** @return array<string,true> lowercase words from the user's own messages */
+    public static function vocabulary(array $messages, string $me): array
+    {
+        $vocab = [];
+        foreach ($messages as $m) {
+            if ($m['sender'] === $me && ($m['kind'] ?? 'text') === 'text') {
+                preg_match_all('/\p{L}[\p{L}\'’]*/u', mb_strtolower((string) $m['body']), $wm);
+                foreach ($wm[0] as $w) {
+                    $vocab[$w] = true;
+                }
+            }
+        }
+        return $vocab;
     }
 
     /** Remove wrapping quotes / "Name:" prefixes models sometimes add. */

@@ -373,4 +373,6 @@ return [
     'js.interests' => 'Interesses',
     'js.humor' => 'Humor',
     'js.quirks' => 'Hábitos de assinatura',
+    'js.reply_score' => ':n% o teu estilo',
+    'js.reply_sensitive' => 'mensagem pessoal: sem piadas nem palavrões. Dica: escreve o que queres responder em "O que queres dizer?"',
 ];

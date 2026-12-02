@@ -388,4 +388,6 @@ return [
     'js.interests' => 'Interests',
     'js.humor' => 'Humor',
     'js.quirks' => 'Signature habits',
+    'js.reply_score' => ':n% your style',
+    'js.reply_sensitive' => 'personal message: no jokes or swearing. Tip: say what you want to answer in "What do you want to say?"',
 ];

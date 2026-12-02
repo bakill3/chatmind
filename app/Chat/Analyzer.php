@@ -57,6 +57,13 @@ final class Analyzer
         'por', 'pero', 'los', 'las', 'del', 'una', 'para', 'con', 'como', 'más', 'qué', 'esto', 'eso',
     ];
 
+    /** @return array<string,int> stopword lookup (shared with Examples) */
+    public static function stopwords(): array
+    {
+        static $flip = null;
+        return $flip ??= array_flip(self::STOPWORDS);
+    }
+
     /**
      * @param list<array{sender:string,body:string,kind:string,sent_at:?string}> $messages
      */
