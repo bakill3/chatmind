@@ -263,17 +263,19 @@ final class Conversations
 
     // ---- Saved replies ------------------------------------------------------
 
-    public static function saveReply(int $conversationId, string $incoming, string $reply, string $status, ?string $tone, ?string $model): int
+    /** $original is the generated draft when the user edited it before saving (null if unchanged). */
+    public static function saveReply(int $conversationId, string $incoming, string $reply, string $status, ?string $tone, ?string $model, ?string $original = null): int
     {
+        $original = ($original !== null && trim($original) !== '' && trim($original) !== trim($reply)) ? $original : null;
         $pdo = Database::pdo();
-        $pdo->prepare('INSERT INTO replies (conversation_id, incoming, reply, status, tone, model, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-            ->execute([$conversationId, $incoming, $reply, $status, $tone, $model, Database::now()]);
+        $pdo->prepare('INSERT INTO replies (conversation_id, incoming, reply, status, tone, model, original, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$conversationId, $incoming, $reply, $status, $tone, $model, $original, Database::now()]);
         return (int) $pdo->lastInsertId();
     }
 
     public static function replies(int $conversationId, ?string $status = null, int $limit = 50): array
     {
-        $sql = 'SELECT id, incoming, reply, status, tone, model, created_at FROM replies WHERE conversation_id = ?'
+        $sql = 'SELECT id, incoming, reply, status, tone, model, original, created_at FROM replies WHERE conversation_id = ?'
             . ($status ? ' AND status = ?' : '') . ' ORDER BY id DESC LIMIT ' . max(1, min(500, $limit));
         $stmt = Database::pdo()->prepare($sql);
         $stmt->execute($status ? [$conversationId, $status] : [$conversationId]);
