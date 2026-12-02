@@ -128,10 +128,29 @@ test('Database: an existing 2.0.0 database is upgraded in place', function () {
         T::ok(in_array('media_path', $cols, true), 'messages.media_path added');
         T::ok((bool) $pdo->query("SELECT 1 FROM sqlite_master WHERE name = 'connections'")->fetchColumn(), 'connections table created');
         T::eq('Old', $pdo->query('SELECT name FROM users')->fetchColumn(), 'existing data kept');
-        T::eq('4', $pdo->query("SELECT meta_value FROM cm_meta WHERE meta_key = 'schema_version'")->fetchColumn());
+        T::eq('5', $pdo->query("SELECT meta_value FROM cm_meta WHERE meta_key = 'schema_version'")->fetchColumn());
         Database::use($pdo); // running again is a no-op
-        T::eq('4', $pdo->query("SELECT meta_value FROM cm_meta WHERE meta_key = 'schema_version'")->fetchColumn());
+        T::eq('5', $pdo->query("SELECT meta_value FROM cm_meta WHERE meta_key = 'schema_version'")->fetchColumn());
     } finally {
         Database::use($previous);
     }
+});
+
+test('Profile: bursts and reply times are measured per chat, not pooled', function () {
+    $uid = sync_user('Jo');
+    // Two chats, each: them, me, me (bursts of 2), repeated.
+    foreach (['a', 'b'] as $c) {
+        $msgs = [];
+        for ($i = 0; $i < 10; $i++) {
+            $t = 5000 + $i * 600;
+            $msgs[] = wa_msg("{$c}t{$i}", $t, 'question ' . $i);
+            $msgs[] = wa_msg("{$c}m{$i}", $t + 60, 'ok', true);
+            $msgs[] = wa_msg("{$c}n{$i}", $t + 70, 'sure', true);
+        }
+        Sync::ingest($uid, 'Jo', 'whatsapp', [['external_id' => "{$c}@s.whatsapp.net", 'title' => strtoupper($c), 'messages' => $msgs]]);
+    }
+    $fp = Profile::fingerprint($uid);
+    T::eq(40, $fp['messages']);
+    T::eq(2.0, (float) $fp['avg_burst'], 'two messages per turn, not one giant burst');
+    T::eq(60.0, (float) $fp['median_reply_s']);
 });

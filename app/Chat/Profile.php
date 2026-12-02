@@ -23,16 +23,37 @@ final class Profile
         if ($cached !== null) {
             return $cached['fingerprint'] ?? null;
         }
-        $rows = self::myMessages($userId, self::SAMPLE);
-        $data = ['computed_at' => Database::now(), 'messages' => count($rows), 'conversations' => self::conversationCount($userId), 'fingerprint' => null];
-        if (count($rows) >= 10) {
-            // Chronological order matters for bursts and reply times.
-            $rows = array_reverse($rows);
-            $stats = Analyzer::analyze(array_map(static fn ($r) => ['sender' => 'me'] + $r, $rows));
-            $data['fingerprint'] = Analyzer::fingerprint($stats, 'me');
-        }
+        $data = ['computed_at' => Database::now(), 'conversations' => self::conversationCount($userId)];
+        $data += self::measure($userId);
         self::save($userId, 'profile_json', $data);
         return $data['fingerprint'];
+    }
+
+    /**
+     * Measure the user's habits across chats. The other side's messages are kept (as
+     * "other") because bursts and reply times only exist relative to someone else:
+     * pooling only the user's own lines once made every chat look like one
+     * 5,000-message burst. $before limits it to messages sent before a time, so
+     * evaluations can build the profile without seeing the messages they test on.
+     *
+     * @return array{messages:int, fingerprint:?array}
+     */
+    public static function measure(int $userId, ?string $before = null): array
+    {
+        $stmt = Database::pdo()->prepare(
+            'SELECT m.conversation_id AS conv, m.sender, m.body, m.kind, m.sent_at, m.sender = c.me AS mine
+               FROM messages m JOIN conversations c ON c.id = m.conversation_id
+              WHERE c.user_id = ? AND c.me IS NOT NULL' . ($before !== null ? ' AND m.sent_at < ?' : '') . '
+              ORDER BY m.id DESC LIMIT ' . (self::SAMPLE * 3)
+        );
+        $stmt->execute($before !== null ? [$userId, $before] : [$userId]);
+        $rows = $stmt->fetchAll();
+        // Group by chat, chronological inside each chat.
+        usort($rows, static fn ($a, $b) => [$a['conv'], (string) $a['sent_at']] <=> [$b['conv'], (string) $b['sent_at']]);
+        $msgs = array_map(static fn ($r) => ['sender' => $r['mine'] ? 'me' : 'other'] + $r, $rows);
+        $mine = count(array_filter($rows, static fn ($r) => (bool) $r['mine']));
+        $fp = $mine >= 10 ? Analyzer::fingerprint(Analyzer::analyze($msgs), 'me') : null;
+        return ['messages' => $mine, 'fingerprint' => $fp];
     }
 
     /** Summary for the settings page. */

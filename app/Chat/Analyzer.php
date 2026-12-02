@@ -82,7 +82,14 @@ final class Analyzer
         $prevTs = null;
         $runSender = null;
 
+        $conv = null;
         foreach ($messages as $m) {
+            // Optional 'conv' key: messages from several chats in one pass. A new chat
+            // starts a new run and never counts as a reply to the previous chat.
+            if (isset($m['conv']) && $m['conv'] !== $conv) {
+                $conv = $m['conv'];
+                $prev = $prevTs = $runSender = null;
+            }
             $sender = $m['sender'];
             $p = &$people[$sender];
             $p ??= self::emptyPerson();
