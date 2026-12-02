@@ -7,12 +7,13 @@
  * shares on link, then streams every new message into ChatMind as it arrives.
  *
  * Talks to ChatMind only over its local HTTP API, authenticated with the key
- * in storage/bridge.key. Session files live in storage/whatsapp/<user id>/.
+ * in storage/bridge.key. Session files live in storage/whatsapp/<user id>/,
+ * encrypted (see auth.mjs).
  */
 import makeWASocket, {
   Browsers, DisconnectReason, downloadMediaMessage, fetchLatestWaWebVersion, getContentType, isJidBroadcast,
   isJidGroup, isJidNewsletter, isJidStatusBroadcast, jidNormalizedUser, normalizeMessageContent,
-  toNumber, useMultiFileAuthState,
+  toNumber,
 } from 'baileys';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -20,6 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pino from 'pino';
 import QRCode from 'qrcode';
+import { sessionKey, useEncryptedAuthState } from './auth.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const BASE = (process.env.CHATMIND_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
@@ -100,7 +102,7 @@ class Session {
   }
 
   async start() {
-    const { state, saveCreds } = await useMultiFileAuthState(authDir(this.userId));
+    const { state, saveCreds } = await useEncryptedAuthState(authDir(this.userId), sessionKey(ROOT));
     const browsers = [Browsers.macOS('Desktop'), Browsers.ubuntu('Chrome')];
     const sock = makeWASocket({
       auth: state,
