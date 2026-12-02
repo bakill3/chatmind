@@ -17,6 +17,20 @@ use ChatMind\Database;
 use ChatMind\Http\Bridge;
 use ChatMind\Llm\Client;
 
+/** Load a conversation by id for CLI tools (admin access, any user). */
+function findConversation(int $id): array
+{
+    $stmt = Database::pdo()->prepare('SELECT user_id FROM conversations WHERE id = ?');
+    $stmt->execute([$id]);
+    $userId = $stmt->fetchColumn();
+    $c = $userId ? ChatMind\Chat\Conversations::find((int) $userId, $id) : null;
+    if (!$c) {
+        fwrite(STDERR, "  Conversation {$id} not found. The id is in the URL: /app/c/<id>\n");
+        exit(1);
+    }
+    return $c;
+}
+
 /** Is a command available on PATH? */
 function hasCommand(string $cmd): bool
 {
@@ -95,6 +109,33 @@ switch ($cmd) {
         passthru('node ' . escapeshellarg(CM_ROOT . '/bridge/whatsapp/index.mjs'), $code);
         exit($code);
 
+    case 'style-test':
+        // php bin/chatmind style-test <conversation id> [cases] [model]
+        $c = findConversation((int) ($argv[2] ?? 0));
+        $client = new Client($argv[4] ?? null);
+        $all = ChatMind\Chat\Conversations::allMessages($c['id']);
+        $others = array_values(array_filter($c['participants'], static fn ($n) => $n !== $c['me']));
+        fwrite(STDOUT, "\n  Style test: \"{$c['title']}\" as {$c['me']}, model {$client->model()}\n\n");
+        $r = ChatMind\Chat\StyleLab::test($all, (string) $c['me'], $others, $client, max(1, (int) ($argv[3] ?? 10)));
+        foreach ($r['cases'] as $case) {
+            fwrite(STDOUT, '  them:  ' . mb_substr(str_replace("\n", ' / ', $case['them']), 0, 90) . "\n");
+            fwrite(STDOUT, '  real:  ' . mb_substr(str_replace("\n", ' / ', $case['real']), 0, 90) . "  ({$case['real_style']}%)\n");
+            fwrite(STDOUT, '  draft: ' . mb_substr(str_replace("\n", ' / ', $case['draft']), 0, 90) . "  ({$case['style']}%, overlap {$case['overlap']}%)\n\n");
+        }
+        fwrite(STDOUT, "  Average style score: drafts {$r['avg_style']}% vs your real replies {$r['avg_real_style']}%. Word overlap {$r['avg_overlap']}%.\n\n");
+        exit(0);
+
+    case 'export-dataset':
+        // php bin/chatmind export-dataset <conversation id> [file.jsonl]
+        $c = findConversation((int) ($argv[2] ?? 0));
+        $file = $argv[3] ?? CM_ROOT . '/storage/exports/dataset-' . $c['id'] . '.jsonl';
+        @mkdir(dirname($file), 0775, true);
+        $fh = fopen($file, 'wb');
+        $n = ChatMind\Chat\StyleLab::export(ChatMind\Chat\Conversations::allMessages($c['id']), (string) $c['me'], $fh);
+        fclose($fh);
+        $ok("{$n} training examples written to {$file}");
+        exit(0);
+
     case 'migrate':
         Database::pdo();
         $ok('Database ready (' . Database::driver() . ')');
@@ -143,6 +184,8 @@ switch ($cmd) {
     php bin/chatmind serve [host:port]   Start ChatMind + WhatsApp live sync (default 127.0.0.1:8000)
     php bin/chatmind bridge [url]        Run only the WhatsApp bridge (Apache / Docker setups)
     php bin/chatmind doctor              Check your environment
+    php bin/chatmind style-test <id> [n]  Measure how close drafts are to your real replies
+    php bin/chatmind export-dataset <id>  Export fine-tuning data (JSONL) for a conversation
     php bin/chatmind migrate             Create the database schema
 
 
