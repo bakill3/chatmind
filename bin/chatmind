@@ -92,14 +92,63 @@ switch ($cmd) {
         Database::pdo();
         Bridge::key(); // make sure the bridge can authenticate
         $bridge = in_array('--no-bridge', $argv, true) ? null : startBridge("http://{$addr}", $warn);
+        // Background worker: Shadow Mode drafts, voice-model retraining.
+        @mkdir(CM_ROOT . '/storage/logs', 0775, true);
+        $wlog = CM_ROOT . '/storage/logs/worker.log';
+        $worker = proc_open([PHP_BINARY, __FILE__, 'worker'], [0 => ['pipe', 'r'], 1 => ['file', $wlog, 'a'], 2 => ['file', $wlog, 'a']], $wp, CM_ROOT);
         fwrite(STDOUT, "\n  \033[1mChatMind\033[0m running at \033[36mhttp://{$addr}\033[0m  (Ctrl+C to stop)\n");
-        fwrite(STDOUT, $bridge ? "  WhatsApp live sync: on (log: storage/logs/bridge.log)\n\n" : "\n");
+        fwrite(STDOUT, $bridge ? "  WhatsApp live sync: on (log: storage/logs/bridge.log)\n" : '');
+        fwrite(STDOUT, is_resource($worker) ? "  Background worker: on (log: storage/logs/worker.log)\n\n" : "\n");
         $public = CM_ROOT . '/public';
         passthru(escapeshellarg(PHP_BINARY) . ' -S ' . escapeshellarg($addr) . ' -t ' . escapeshellarg($public) . ' ' . escapeshellarg($public . '/index.php'), $code);
-        if ($bridge) {
-            proc_terminate($bridge);
+        foreach ([$bridge, is_resource($worker) ? $worker : null] as $proc) {
+            if ($proc) {
+                proc_terminate($proc);
+            }
         }
         exit($code);
+
+    case 'worker':
+        // Runs queued jobs one at a time (one GPU, one job). Safe to run alongside the server.
+        Database::pdo();
+        $once = in_array('--once', $argv, true);
+        ChatMind\Jobs\Queue::recover();
+        fwrite(STDOUT, gmdate('H:i:s') . " worker started\n");
+        $lastTrain = 0;
+        while (true) {
+            $job = ChatMind\Jobs\Queue::claim();
+            if ($job === null) {
+                // Idle: retrain voice models that have grown stale (at most hourly).
+                if (time() - $lastTrain > 3600) {
+                    $lastTrain = time();
+                    foreach (Database::pdo()->query('SELECT id FROM users WHERE shadow_mode = 1') as $u) {
+                        if (ChatMind\Chat\Voice::stale((int) $u['id'])) {
+                            ChatMind\Chat\Voice::train((int) $u['id']);
+                            fwrite(STDOUT, gmdate('H:i:s') . " retrained voice model for user {$u['id']}\n");
+                        }
+                    }
+                }
+                if ($once) {
+                    exit(0);
+                }
+                sleep(3);
+                continue;
+            }
+            try {
+                $p = $job['payload'];
+                $t0 = microtime(true);
+                $result = match ($job['kind']) {
+                    'shadow.draft' => ChatMind\Chat\Shadow::draft((int) $job['user_id'], (int) $p['conversation'], (int) $p['trigger']),
+                    'voice.train' => (bool) ChatMind\Chat\Voice::train((int) $job['user_id']),
+                    default => throw new RuntimeException('unknown job kind ' . $job['kind']),
+                };
+                ChatMind\Jobs\Queue::done((int) $job['id']);
+                fwrite(STDOUT, sprintf("%s %s #%d ok (%d ms) %s\n", gmdate('H:i:s'), $job['kind'], $job['id'], (microtime(true) - $t0) * 1000, json_encode($result)));
+            } catch (Throwable $e) {
+                ChatMind\Jobs\Queue::fail($job, $e->getMessage());
+                fwrite(STDOUT, gmdate('H:i:s') . " {$job['kind']} #{$job['id']} failed: {$e->getMessage()}\n");
+            }
+        }
 
     case 'bridge':
         // Run the WhatsApp bridge in the foreground (e.g. when ChatMind runs under Apache).

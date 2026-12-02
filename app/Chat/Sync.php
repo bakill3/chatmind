@@ -99,6 +99,13 @@ final class Sync
 
         if ($newMessages > 0) {
             Profile::invalidate($userId);
+            // Shadow Mode: queue drafts for new incoming messages and pair finished ones
+            // with the replies the user actually sent. Never lets a sync fail.
+            try {
+                Shadow::observe($userId, $touched);
+            } catch (\Throwable $e) {
+                error_log('shadow: ' . $e->getMessage());
+            }
         }
         return ['conversations' => $newConversations, 'messages' => $newMessages, 'touched' => $touched];
     }
