@@ -72,3 +72,19 @@ test('Shadow: can be switched off, and excluded chats are never drafted', functi
     Sync::ingest($uid, 'Kim', 'whatsapp', [['external_id' => 'k@s.whatsapp.net', 'title' => 'K', 'messages' => [wa_msg('k2', time() - 1, 'hey?')]]]);
     T::eq(0, (int) Database::pdo()->query("SELECT COUNT(*) FROM jobs WHERE user_id = {$uid}")->fetchColumn(), 'excluded chats are ignored');
 });
+
+test('AI policy: changing it drops cached pools, deleting a chat drops its shadow drafts', function () {
+    $uid = sync_user('Lu');
+    Sync::ingest($uid, 'Lu', 'whatsapp', [['external_id' => 'l@s.whatsapp.net', 'title' => 'L', 'messages' => [wa_msg('p1', time() - 99999, 'oi'), wa_msg('p2', time() - 99990, 'olá', true)]]]);
+    $cid = (int) Database::pdo()->query("SELECT id FROM conversations WHERE user_id = {$uid}")->fetchColumn();
+    \ChatMind\Chat\Examples::pool($uid, 0);
+    $file = (getenv('CM_STORAGE_DIR') ?: CM_ROOT . '/storage') . "/lab/pool-{$uid}.json";
+    T::ok(is_file($file), 'pool cached');
+    \ChatMind\Chat\Conversations::update($uid, $cid, ['ai_policy' => 'isolated']);
+    T::ok(!is_file($file), 'policy change drops the cache');
+    T::eq('isolated', \ChatMind\Chat\Conversations::find($uid, $cid)['ai_policy']);
+    T::eq([], \ChatMind\Chat\Examples::pool($uid, 0), 'isolated chats lend no examples');
+    Database::pdo()->prepare('INSERT INTO shadow_drafts (conversation_id, trigger_id, draft, model, created_at) VALUES (?, ?, ?, ?, ?)')->execute([$cid, 999000 + $uid, 'x', 'm', Database::now()]);
+    \ChatMind\Chat\Conversations::delete($uid, $cid);
+    T::eq(0, (int) Database::pdo()->query("SELECT COUNT(*) FROM shadow_drafts WHERE conversation_id = {$cid}")->fetchColumn());
+});

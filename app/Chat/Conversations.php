@@ -13,6 +13,11 @@ use PDO;
 final class Conversations
 {
     public const FOLDERS = ['work', 'friends', 'family', 'social', 'other'];
+    /**
+     * default: examples may be borrowed by other chats. isolated: nothing leaves or enters
+     * this chat. exclude: also no shadow drafts and no voice training (manual drafts still work).
+     */
+    public const AI_POLICIES = ['default', 'isolated', 'exclude'];
 
     public static function forUser(int $userId): array
     {
@@ -85,7 +90,7 @@ final class Conversations
 
     public static function update(int $userId, int $id, array $fields): void
     {
-        $allowed = array_intersect_key($fields, array_flip(['title', 'folder', 'me', 'profile_json', 'profile_updated_at']));
+        $allowed = array_intersect_key($fields, array_flip(['title', 'folder', 'me', 'ai_policy', 'profile_json', 'profile_updated_at']));
         if (!$allowed) {
             return;
         }
@@ -94,6 +99,10 @@ final class Conversations
         $stmt->execute([...array_values($allowed), $id, $userId]);
         if (isset($allowed['me'])) {
             Profile::invalidate($userId);
+        }
+        if (isset($allowed['ai_policy'])) {
+            Examples::forget($userId);
+            Voice::forget($userId);
         }
     }
 
@@ -108,8 +117,12 @@ final class Conversations
             Media::delete([...$files->fetchAll(\PDO::FETCH_COLUMN), $c['avatar_path'] ?? null]);
             $pdo->prepare('DELETE FROM messages WHERE conversation_id = ?')->execute([$id]);
             $pdo->prepare('DELETE FROM replies WHERE conversation_id = ?')->execute([$id]);
+            $pdo->prepare('DELETE FROM shadow_drafts WHERE conversation_id = ?')->execute([$id]);
             $pdo->prepare('DELETE FROM conversations WHERE id = ? AND user_id = ?')->execute([$id, $userId]);
             Profile::invalidate($userId);
+            // Models and caches derived from this chat are rebuilt without it.
+            Examples::forget($userId);
+            Voice::forget($userId);
         }
     }
 

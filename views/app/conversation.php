@@ -46,6 +46,14 @@ $canSwear = $fp['swears'] ?? false;
           <?php endforeach; ?>
         </select>
       </label>
+      <label class="select-inline" title="<?= e(t('ai_policy.hint')) ?>">
+        <span><?= icon('shield') ?></span>
+        <select data-update="ai_policy" aria-label="<?= e(t('ai_policy.label')) ?>">
+          <?php foreach (Conversations::AI_POLICIES as $p): ?>
+            <option value="<?= e($p) ?>" <?= ($c['ai_policy'] ?? 'default') === $p ? 'selected' : '' ?>><?= e(t('ai_policy.' . $p)) ?></option>
+          <?php endforeach; ?>
+        </select>
+      </label>
       <form method="post" action="/app/c/<?= $c['id'] ?>/delete" data-confirm="<?= e(t('conversation.delete_confirm')) ?>">
         <?= csrf_field() ?>
         <button type="submit" class="icon-btn icon-btn-danger" aria-label="<?= e(t('conversation.delete')) ?>" title="<?= e(t('conversation.delete')) ?>"><?= icon('trash') ?></button>

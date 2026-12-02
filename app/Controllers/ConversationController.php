@@ -93,6 +93,12 @@ final class ConversationController
             }
             $fields['folder'] = $_POST['folder'];
         }
+        if (isset($_POST['ai_policy'])) {
+            if (!in_array($_POST['ai_policy'], Conversations::AI_POLICIES, true)) {
+                Response::json(['ok' => false, 'error' => 'bad_policy'], 422);
+            }
+            $fields['ai_policy'] = $_POST['ai_policy'];
+        }
         if (isset($_POST['me'])) {
             if (!in_array($_POST['me'], $c['participants'], true)) {
                 Response::json(['ok' => false, 'error' => 'bad_participant'], 422);

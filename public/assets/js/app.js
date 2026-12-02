@@ -546,7 +546,7 @@
         setTimeout(() => location.reload(), 900);
       } else {
         const item = $('.conv-item.is-active');
-        if (item) item.dataset.folder = sel.value;
+        if (item && field === 'folder') item.dataset.folder = sel.value;
         toast(t('saved'));
       }
     } catch (e) { toast(e.message, 'error'); }

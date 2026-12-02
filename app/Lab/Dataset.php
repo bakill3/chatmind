@@ -250,6 +250,14 @@ final class Dataset
         return Media::root() . '/lab';
     }
 
+    /** Frozen datasets hold real message text: delete them with the account. */
+    public static function forget(int $userId): void
+    {
+        foreach (glob(self::dir() . "/dataset-u{$userId}-*.json") ?: [] as $f) {
+            @unlink($f);
+        }
+    }
+
     private static function sample(array $xs, int $k, int $seed): array
     {
         mt_srand($seed);

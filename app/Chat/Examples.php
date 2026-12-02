@@ -151,6 +151,13 @@ final class Examples
         return array_values(array_filter($cache['pairs'], static fn ($p) => $p['conv'] !== $excludeConv));
     }
 
+    /** Drop the cached pool, e.g. after a chat's AI permission changed or data was deleted. */
+    public static function forget(int $userId): void
+    {
+        $base = getenv('CM_STORAGE_DIR') ?: CM_ROOT . '/storage';
+        @unlink(rtrim($base, '/\\') . "/lab/pool-{$userId}.json");
+    }
+
     private static function tail(string $text): string
     {
         return mb_strlen($text) > 300 ? '…' . mb_substr($text, -300) : $text;
