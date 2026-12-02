@@ -30,6 +30,24 @@ use ChatMind\I18n;
       </label>
     </div>
 
+    <h2><?= icon('moon') ?> <?= e(t('shadow.title')) ?></h2>
+    <label class="switch">
+      <input type="checkbox" name="shadow_mode" value="1" <?= (int) ($user['shadow_mode'] ?? 1) === 1 ? 'checked' : '' ?>>
+      <span class="switch-track"></span> <?= e(t('shadow.toggle')) ?>
+    </label>
+    <p class="small muted"><?= e(t('shadow.hint')) ?></p>
+    <?php if (($shadow['paired'] ?? 0) > 0): ?>
+      <p class="small"><?= e(t('shadow.stats', [
+          'paired' => $shadow['paired'],
+          'rate' => round($shadow['rate']['mean'] * 100),
+          'lo' => round($shadow['rate']['lo'] * 100),
+          'hi' => round($shadow['rate']['hi'] * 100),
+      ])) ?></p>
+      <p class="small muted"><?= icon('info') ?> <?= e(t('shadow.stats_note')) ?></p>
+    <?php elseif (($shadow['drafts'] ?? 0) > 0): ?>
+      <p class="small muted"><?= e(t('shadow.waiting', ['n' => $shadow['drafts']])) ?></p>
+    <?php endif; ?>
+
     <h2><?= icon('cpu') ?> <?= e(t('settings.model')) ?></h2>
     <div class="llm-box">
       <div class="llm-row"><span class="muted"><?= e(t('settings.endpoint')) ?></span><code><?= e($llm['base_url']) ?></code></div>

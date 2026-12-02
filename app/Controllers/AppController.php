@@ -119,6 +119,7 @@ final class AppController
             'active' => null,
             'flash' => self::pullFlash(),
             'profile' => \ChatMind\Chat\Profile::summary($user['id']),
+            'shadow' => \ChatMind\Chat\Shadow::stats($user['id']),
             'llm' => [
                 'base_url' => (string) Config::get('LLM_BASE_URL'),
                 'default_model' => (string) Config::get('LLM_MODEL'),
@@ -136,8 +137,8 @@ final class AppController
         if (!isset(I18n::LOCALES[$locale])) {
             $locale = 'en';
         }
-        Database::pdo()->prepare('UPDATE users SET locale = ?, llm_model = ?, name = ? WHERE id = ?')
-            ->execute([$locale, $model !== '' ? mb_substr($model, 0, 120) : null, $name !== '' ? mb_substr($name, 0, 120) : $user['name'], $user['id']]);
+        Database::pdo()->prepare('UPDATE users SET locale = ?, llm_model = ?, name = ?, shadow_mode = ? WHERE id = ?')
+            ->execute([$locale, $model !== '' ? mb_substr($model, 0, 120) : null, $name !== '' ? mb_substr($name, 0, 120) : $user['name'], isset($_POST['shadow_mode']) ? 1 : 0, $user['id']]);
         setcookie('cm_locale', $locale, ['expires' => time() + 31536000, 'path' => '/', 'samesite' => 'Lax', 'httponly' => true]);
         I18n::setLocale($locale);
         $_SESSION['flash'] = ['type' => 'success', 'message' => t('settings.saved')];
@@ -179,7 +180,12 @@ final class AppController
         foreach (Conversations::forUser($user['id']) as $c) {
             Conversations::delete($user['id'], $c['id']);
         }
+        Database::pdo()->prepare('DELETE FROM jobs WHERE user_id = ?')->execute([$user['id']]);
         Database::pdo()->prepare('DELETE FROM users WHERE id = ?')->execute([$user['id']]);
+        // Derived files on disk: voice model, example pool, frozen eval datasets.
+        \ChatMind\Chat\Voice::forget($user['id']);
+        \ChatMind\Chat\Examples::forget($user['id']);
+        \ChatMind\Lab\Dataset::forget($user['id']);
         Auth::logout();
         Response::redirect('/');
     }
