@@ -55,10 +55,7 @@ final class Dataset
         if (count($turns) < 20) {
             throw new \RuntimeException('Not enough replies to build a benchmark (need at least 20).');
         }
-        $times = array_column($turns, 'at');
-        sort($times);
-        $cutoff = $times[(int) floor(0.85 * (count($times) - 1))];
-        $sealed = $times[(int) floor(0.95 * (count($times) - 1))];
+        [$cutoff, $sealed] = self::splitTimes(array_column($turns, 'at'));
 
         // Stratify and cap per chat.
         $before = [];
@@ -144,10 +141,62 @@ final class Dataset
     }
 
     /** @return array<int, array{me:string, title:string, participants:list<string>, msgs:list<array>}> */
+    /** @return array{0:string,1:string} [dev cutoff, sealed cutoff]: 85th and 95th time percentile */
+    private static function splitTimes(array $times): array
+    {
+        sort($times);
+        return [$times[(int) floor(0.85 * (count($times) - 1))], $times[(int) floor(0.95 * (count($times) - 1))]];
+    }
+
+    /**
+     * Fine-tuning data (chat JSONL) from every reply before the dev cutoff, so a LoRA
+     * trained on it is never tested on replies it has seen. Excluded chats are skipped.
+     *
+     * @param resource $handle
+     * @return array{examples:int, cutoff:string}
+     */
+    public static function exportTraining(int $userId, $handle, int $contextTurns = 8): array
+    {
+        $chats = self::chats($userId);
+        $times = [];
+        $all = [];
+        foreach ($chats as $cid => $c) {
+            $bursts = self::bursts($c['msgs'], $c['me']);
+            foreach ($bursts as $i => $t) {
+                if ($t['mine'] && $t['prev'] !== null && $t['at'] !== '' && mb_strlen($t['text']) <= 300) {
+                    $times[] = $t['at'];
+                    $all[] = [$c, $bursts, $i];
+                }
+            }
+        }
+        if (count($times) < 20) {
+            throw new \RuntimeException('Not enough replies to export (need at least 20).');
+        }
+        [$cutoff] = self::splitTimes($times);
+        $n = 0;
+        foreach ($all as [$c, $bursts, $i]) {
+            if ($bursts[$i]['at'] >= $cutoff) {
+                continue;
+            }
+            $me = (string) $c['me'];
+            $context = array_map(
+                static fn ($b) => ($b['mine'] ? $me . ' (me)' : $b['sender']) . ': ' . str_replace("\n", ' / ', $b['text']),
+                array_slice($bursts, max(0, $i - $contextTurns), min($i, $contextTurns))
+            );
+            fwrite($handle, json_encode(['messages' => [
+                ['role' => 'system', 'content' => "You are {$me}, chatting on " . ($c['title'] !== '' ? "a chat called \"{$c['title']}\"" : 'a messaging app') . ". Reply exactly the way {$me} writes. Separate messages with new lines."],
+                ['role' => 'user', 'content' => implode("\n", $context)],
+                ['role' => 'assistant', 'content' => $bursts[$i]['text']],
+            ]], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+            $n++;
+        }
+        return ['examples' => $n, 'cutoff' => $cutoff];
+    }
+
     public static function chats(int $userId): array
     {
         $out = [];
-        $stmt = Database::pdo()->prepare('SELECT id, me, title, participants_json FROM conversations WHERE user_id = ? AND me IS NOT NULL');
+        $stmt = Database::pdo()->prepare("SELECT id, me, title, participants_json FROM conversations WHERE user_id = ? AND me IS NOT NULL AND ai_policy <> 'exclude'");
         $stmt->execute([$userId]);
         foreach ($stmt->fetchAll() as $c) {
             $out[(int) $c['id']] = ['me' => $c['me'], 'title' => $c['title'], 'participants' => json_decode($c['participants_json'], true) ?: [], 'msgs' => []];

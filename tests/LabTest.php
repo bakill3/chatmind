@@ -43,3 +43,32 @@ test('Lab: bursts join double texts and remember what they answer', function () 
     T::eq(3, $b[1]['id']);
     T::ok($b[1]['mine'] && !$b[0]['mine']);
 });
+
+test('Lab: LoRA export stops before the eval cutoff and skips excluded chats', function () {
+    $u = sync_user('Lora');
+    $t0 = time() - 200 * 86400;
+    $msgs = static function (string $p, int $days) use ($t0): array {
+        $out = [];
+        for ($d = 0; $d < $days; $d++) {
+            $out[] = wa_msg("{$p}a{$d}", $t0 + $d * 86400, "pergunta {$p} {$d}");
+            $out[] = wa_msg("{$p}b{$d}", $t0 + $d * 86400 + 60, "resposta {$p} {$d}", true);
+        }
+        return $out;
+    };
+    \ChatMind\Chat\Sync::ingest($u, 'Lora', 'whatsapp', [
+        ['external_id' => 'l1@s.whatsapp.net', 'title' => 'Ana', 'messages' => $msgs('ana', 40)],
+        ['external_id' => 'l2@s.whatsapp.net', 'title' => 'Segredo', 'messages' => $msgs('seg', 40)],
+    ]);
+    \ChatMind\Database::pdo()->exec("UPDATE conversations SET ai_policy = 'exclude' WHERE user_id = {$u} AND title = 'Segredo'");
+    $fh = fopen('php://memory', 'w+b');
+    $r = Dataset::exportTraining($u, $fh);
+    rewind($fh);
+    $rows = array_map(static fn ($l) => json_decode($l, true), array_filter(explode("\n", (string) stream_get_contents($fh))));
+    T::eq($r['examples'], count($rows));
+    T::ok($r['examples'] >= 30 && $r['examples'] < 40, 'only replies before the cutoff: ' . $r['examples']);
+    $text = json_encode($rows, JSON_UNESCAPED_UNICODE);
+    T::ok(!str_contains($text, 'seg '), 'excluded chats never become training data');
+    T::ok(!str_contains($text, 'resposta ana 39'), 'the newest replies (eval sets) are held out');
+    T::eq('resposta ana 0', $rows[0]['messages'][2]['content']);
+    T::ok(str_contains($rows[1]['messages'][1]['content'], 'Lora (me): resposta ana 0'), 'earlier turns are the context');
+});
