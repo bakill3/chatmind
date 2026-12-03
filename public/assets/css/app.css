@@ -933,3 +933,15 @@ video.msg-media { margin: -3px -8px 5px; }
 .lab-table th, .lab-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
 .lab-cmd { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: 13px; overflow-x: auto; }
 @media (max-width: 720px) { .lab-options { grid-template-columns: 1fr; } }
+
+/* Ask your chats */
+.memory-form { display: flex; gap: 8px; }
+.memory-form input { flex: 1; min-width: 0; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface-2); color: inherit; font: inherit; }
+.memory-out { margin: 16px 0 8px; display: grid; gap: 10px; }
+.memory-answer { font-size: 16px; line-height: 1.5; margin: 0; }
+.memory-answer .cite { font-size: 12px; vertical-align: super; text-decoration: none; }
+.memory-none { color: var(--muted); margin: 0; }
+.memory-src { display: grid; gap: 3px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); color: inherit; text-decoration: none; font-size: 13px; }
+.memory-src:hover, .memory-src:target { outline: 1px solid var(--accent); }
+.memory-src-head { color: var(--muted); font-size: 12px; }
+.memory-line { overflow-wrap: anywhere; }

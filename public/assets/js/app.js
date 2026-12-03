@@ -910,6 +910,33 @@
     return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
   }
   // ---------------------------------------------------------------- blind test (Spot the real one)
+  // Memory: ask your chats, answers cite the messages they come from.
+  const memory = $('[data-memory]');
+  if (memory) {
+    const form = $('[data-memory-form]', memory);
+    const out = $('[data-memory-out]', memory);
+    const input = form.elements.q;
+    const cite = (text) => esc(text).replace(/\[(\d+)\]/g, '<a href="#src-$1" class="cite">[$1]</a>');
+    const ask = async () => {
+      const q = input.value.trim();
+      if (q.length < 3) return;
+      history.replaceState(null, '', '/app/memory?q=' + encodeURIComponent(q));
+      out.innerHTML = `<p class="muted">${esc(t('memory_thinking'))}</p>`;
+      form.querySelector('button').disabled = true;
+      const d = await api('/api/memory/ask', { method: 'POST', body: { q } }).catch((e) => { out.innerHTML = `<p class="error">${esc(e.message)}</p>`; return null; });
+      form.querySelector('button').disabled = false;
+      if (!d) return;
+      if (!d.found) { out.innerHTML = `<p class="memory-none">${esc(t('memory_none'))}</p>`; return; }
+      out.innerHTML = `<p class="memory-answer">${cite(d.answer)}</p>` + d.sources.map((s) => `
+        <a class="memory-src" id="src-${s.n}" href="${esc(s.url)}">
+          <span class="memory-src-head"><b>[${s.n}]</b> ${esc(s.title)} · ${esc(s.date)}</span>
+          ${s.lines.map((l) => `<span class="memory-line"><b>${esc(l.who)}:</b> ${esc(l.text)}</span>`).join('')}
+        </a>`).join('');
+    };
+    form.addEventListener('submit', (e) => { e.preventDefault(); ask(); });
+    if (input.value.trim()) ask();
+  }
+
   const lab = $('[data-lab]');
   if (lab) {
     let track = 'open';

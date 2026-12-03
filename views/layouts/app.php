@@ -39,6 +39,7 @@ $folders = Conversations::FOLDERS;
         <span class="dot"></span><span class="label"><?= e(t('llm.checking')) ?></span>
       </div>
       <div class="sidebar-actions">
+        <a class="icon-btn" href="/app/memory" aria-label="<?= e(t('nav.memory')) ?>" title="<?= e(t('nav.memory')) ?>"><?= icon('search') ?></a>
         <a class="icon-btn" href="/app/lab" aria-label="<?= e(t('nav.lab')) ?>" title="<?= e(t('nav.lab')) ?>"><?= icon('fingerprint') ?></a>
         <a class="icon-btn" href="/app/settings" aria-label="<?= e(t('nav.settings')) ?>" title="<?= e(t('nav.settings')) ?>"><?= icon('settings') ?></a>
         <button type="button" class="icon-btn" data-theme-toggle aria-label="<?= e(t('common.toggle_theme')) ?>" title="<?= e(t('common.toggle_theme')) ?>"><?= icon('moon', 'theme-dark') ?><?= icon('sun', 'theme-light') ?></button>
