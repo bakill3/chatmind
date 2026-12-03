@@ -56,6 +56,7 @@ if (PHP_SAPI !== 'cli') {
     $secure = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
         || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
     session_name('chatmind_sid');
+    ini_set('session.use_strict_mode', '1'); // never adopt a session id the server did not issue
     session_set_cookie_params([
         'lifetime' => 0,
         'path' => '/',
