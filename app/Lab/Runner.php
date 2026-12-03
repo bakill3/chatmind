@@ -306,16 +306,48 @@ final class Runner
     /** Human blind judgments for a run: accuracy at spotting the real reply. */
     public static function human(int $runId): array
     {
-        $stmt = Database::pdo()->prepare('SELECT j.choice, j.correct, c.track FROM eval_judgments j JOIN eval_cases c ON c.id = j.case_id WHERE c.run_id = ?');
+        $stmt = Database::pdo()->prepare('SELECT j.choice, j.correct, j.sendable, j.issues, c.track FROM eval_judgments j JOIN eval_cases c ON c.id = j.case_id WHERE c.run_id = ?');
         $stmt->execute([$runId]);
         $rows = $stmt->fetchAll();
         $decided = array_values(array_filter($rows, static fn ($r) => $r['correct'] !== null));
         $right = count(array_filter($decided, static fn ($r) => (int) $r['correct'] === 1));
+        $rated = array_values(array_filter($rows, static fn ($r) => $r['sendable'] !== null));
+        $issues = [];
+        foreach ($rated as $r) {
+            foreach (array_filter(explode(',', (string) $r['issues'])) as $i) {
+                $issues[$i] = ($issues[$i] ?? 0) + 1;
+            }
+        }
+        arsort($issues);
         return [
             'judged' => count($rows),
             'unsure' => count($rows) - count($decided),
             'accuracy' => Stats::wilson($right, count($decided)),
+            // The goal that matters: would the user actually send it (as is, or after a small edit)?
+            'rated' => count($rated),
+            'send_as_is' => Stats::wilson(count(array_filter($rated, static fn ($r) => $r['sendable'] === 'as_is')), count($rated)),
+            'sendable' => Stats::wilson(count(array_filter($rated, static fn ($r) => $r['sendable'] !== 'no')), count($rated)),
+            'issues' => $issues,
         ];
+    }
+
+    /**
+     * Head-to-head: in how many duels between two runs each one's draft was preferred.
+     *
+     * @return array{duels:int, a:int, b:int, tie:int, b_share:array}
+     */
+    public static function duels(int $runA, int $runB): array
+    {
+        [$runA, $runB] = [min($runA, $runB), max($runA, $runB)];
+        $stmt = Database::pdo()->prepare(
+            'SELECT d.winner FROM eval_duels d JOIN eval_cases a ON a.id = d.case_a JOIN eval_cases b ON b.id = d.case_b WHERE a.run_id = ? AND b.run_id = ?'
+        );
+        $stmt->execute([$runA, $runB]);
+        $w = array_count_values($stmt->fetchAll(\PDO::FETCH_COLUMN)) + ['a' => 0, 'b' => 0, 'tie' => 0];
+        // Ties count as half a win each, so b_share is "how often B's draft is the one to send".
+        $n = $w['a'] + $w['b'] + $w['tie'];
+        return ['duels' => $n, 'a' => $w['a'], 'b' => $w['b'], 'tie' => $w['tie'],
+            'b_share' => Stats::wilson((int) round($w['b'] + $w['tie'] / 2), $n)];
     }
 
     /** @return list<array> cases of a run with decoded metrics */
