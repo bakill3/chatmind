@@ -2,3 +2,4 @@
 *.png binary
 *.woff2 binary
 bin/chatmind text eol=lf
+*.cmd text eol=crlf

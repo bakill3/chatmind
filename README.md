@@ -37,6 +37,12 @@ php bin/chatmind serve         # http://127.0.0.1:8000
 
 Create an account, then click **Connect WhatsApp** and scan the QR code with your phone, or click **Load demo chat** to try it with a fictional conversation. If something looks off, `php bin/chatmind doctor` checks PHP extensions, storage, the database and the model server.
 
+On Windows, one script installs everything that is missing (PHP, Ollama, Node.js), downloads the model and puts a ChatMind shortcut on the desktop. After that, double-click the shortcut or `ChatMind.cmd` to start the app and open it in your browser:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Model qwen3:8b
+```
+
 WhatsApp sync needs [Node.js 20+](https://nodejs.org). `serve` installs and starts the sync bridge on its own the first time. Without Node, everything except live sync still works.
 
 <details>
