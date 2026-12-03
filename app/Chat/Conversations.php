@@ -198,7 +198,7 @@ final class Conversations
     /** Every message, oldest first (exports and re-analysis). */
     public static function allMessages(int $conversationId): array
     {
-        $stmt = Database::pdo()->prepare('SELECT sender, body, kind, sent_at FROM messages WHERE conversation_id = ? ORDER BY ' . self::ORDER_KEY . ', id');
+        $stmt = Database::pdo()->prepare('SELECT sender, body, kind, transcript, sent_at FROM messages WHERE conversation_id = ? ORDER BY ' . self::ORDER_KEY . ', id');
         $stmt->execute([$conversationId]);
         return $stmt->fetchAll();
     }

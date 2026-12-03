@@ -42,8 +42,8 @@ final class Drafter
         // What is being answered: the pasted message, or the latest one from them.
         $answering = $incoming;
         for ($i = count($history) - 1; $answering === '' && $i >= 0; $i--) {
-            if ($history[$i]['sender'] !== $me && $history[$i]['kind'] === 'text') {
-                $answering = (string) $history[$i]['body'];
+            if ($history[$i]['sender'] !== $me && ($history[$i]['kind'] === 'text' || (string) ($history[$i]['transcript'] ?? '') !== '')) {
+                $answering = Memory::shown($history[$i]); // a voice note is answered by what it says
             }
         }
 

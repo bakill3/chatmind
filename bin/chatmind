@@ -140,6 +140,13 @@ switch ($cmd) {
                 $result = match ($job['kind']) {
                     'shadow.draft' => ChatMind\Chat\Shadow::draft((int) $job['user_id'], (int) $p['conversation'], (int) $p['trigger']),
                     'voice.train' => (bool) ChatMind\Chat\Voice::train((int) $job['user_id']),
+                    'media.transcribe' => (static function (int $uid): array {
+                        $r = ChatMind\Chat\Transcriber::run(ChatMind\Chat\Transcriber::pending($uid));
+                        if (ChatMind\Chat\Transcriber::pending($uid, 1)) {
+                            ChatMind\Jobs\Queue::push($uid, 'media.transcribe', [], 1); // keep going in batches
+                        }
+                        return $r;
+                    })((int) $job['user_id']),
                     default => throw new RuntimeException('unknown job kind ' . $job['kind']),
                 };
                 ChatMind\Jobs\Queue::done((int) $job['id']);
@@ -272,6 +279,28 @@ switch ($cmd) {
         }
         echo sprintf("%d excerpts read, %.1fs\n", $r['excerpts'], microtime(true) - $t);
         exit(0);
+
+    case 'transcribe':
+        // Backfill: transcribe every voice note not done yet (php bin/chatmind transcribe --user=ID).
+        Database::pdo();
+        if (!ChatMind\Chat\Transcriber::available()) {
+            fwrite(STDERR, "No transcriber. Run: python -m venv storage/py/venv && storage/py/venv/Scripts/pip install faster-whisper\n");
+            exit(1);
+        }
+        $uid = (int) (preg_grep('/^--user=/', $argv) ? substr((string) current(preg_grep('/^--user=/', $argv)), 7) : Database::pdo()->query('SELECT MIN(id) FROM users')->fetchColumn());
+        $total = [0, 0];
+        while ($rows = ChatMind\Chat\Transcriber::pending($uid)) {
+            $t0 = microtime(true);
+            [$ok, $bad] = ChatMind\Chat\Transcriber::run($rows);
+            $total[0] += $ok;
+            $total[1] += $bad;
+            fwrite(STDOUT, sprintf("  %d transcribed, %d unreadable (%.1fs)\n", $ok, $bad, microtime(true) - $t0));
+            if ($ok + $bad === 0) {
+                break;
+            }
+        }
+        fwrite(STDOUT, "  done: {$total[0]} voice notes transcribed, {$total[1]} unreadable\n");
+        break;
 
     case 'export-dataset':
         // php bin/chatmind export-dataset <conversation id> [file.jsonl]
