@@ -208,3 +208,27 @@ test('Parser: Instagram zip with a long thread split across files', function () 
     T::eq(['first', 'second', 'third'], array_column($r['messages'], 'body'), 'files merged and sorted; other threads ignored');
     T::eq('instagram', $r['source']);
 });
+
+test('Parser: a full Telegram export imports every chat, idempotently', function () {
+    $json = ['personal_information' => ['user_id' => 42, 'first_name' => 'Gabi'], 'chats' => ['list' => [
+        ['id' => 7, 'name' => 'Rita', 'type' => 'personal_chat', 'messages' => [
+            ['id' => 1, 'type' => 'message', 'date_unixtime' => '1700000000', 'from' => 'Rita', 'from_id' => 'user7', 'text' => 'vens jantar?'],
+            ['id' => 2, 'type' => 'message', 'date_unixtime' => '1700000060', 'from' => 'Gabi', 'from_id' => 'user42', 'text' => [['type' => 'plain', 'text' => 'bora']]],
+            ['id' => 3, 'type' => 'service', 'date_unixtime' => '1700000070', 'action' => 'pin_message'],
+        ]],
+        ['id' => 9, 'name' => 'Saved', 'type' => 'saved_messages', 'messages' => [['id' => 1, 'type' => 'message', 'date_unixtime' => '1', 'from' => 'Gabi', 'from_id' => 'user42', 'text' => 'nota']]],
+    ]]];
+    $f = tempnam(sys_get_temp_dir(), 'tg');
+    file_put_contents($f, json_encode($json));
+    $chats = \ChatMind\Chat\Parser::telegramAccount($f, 'result.json');
+    T::eq(1, count($chats), 'saved messages are skipped');
+    T::eq(2, count($chats[0]['messages']), 'service messages are skipped');
+    T::eq(true, $chats[0]['messages'][1]['from_me']);
+    T::eq(null, \ChatMind\Chat\Parser::telegramAccount($f, 'chat.txt'));
+    $u = sync_user('Gabi');
+    $r1 = \ChatMind\Chat\Sync::ingest($u, 'Gabi', 'telegram', $chats);
+    $r2 = \ChatMind\Chat\Sync::ingest($u, 'Gabi', 'telegram', $chats);
+    T::eq(2, $r1['messages']);
+    T::eq(0, $r2['messages'], 're-importing adds nothing');
+    @unlink($f);
+});

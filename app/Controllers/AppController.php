@@ -86,8 +86,18 @@ final class AppController
         try {
             // Parsed straight from PHP's temp file. The raw export is never stored:
             // only the parsed messages live in the database, which you can delete anytime.
-            $parsed = Parser::parseFile($file['tmp_name'], (string) $file['name']);
-            $id = Conversations::import($user['id'], $user['name'], $parsed);
+            $account = Parser::telegramAccount($file['tmp_name'], (string) $file['name']);
+            if ($account !== null) {
+                // Full Telegram export: every chat, through the sync path (re-importing adds only new messages).
+                $touched = \ChatMind\Chat\Sync::ingest($user['id'], $user['name'], 'telegram', $account)['touched'];
+                $id = $touched ? (int) max($touched) : 0;
+                if ($id === 0) {
+                    throw new RuntimeException('parse_failed');
+                }
+            } else {
+                $parsed = Parser::parseFile($file['tmp_name'], (string) $file['name']);
+                $id = Conversations::import($user['id'], $user['name'], $parsed);
+            }
         } catch (RuntimeException $e) {
             self::fail($e->getMessage() === 'zip_unsupported' ? 'import.zip_unsupported' : 'import.parse_failed');
         } finally {

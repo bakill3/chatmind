@@ -167,6 +167,56 @@ final class Parser
         ];
     }
 
+    /**
+     * A full Telegram Desktop export ("Export Telegram data" → JSON, every chat in one
+     * result.json) as sync-shaped chats, or null for anything else. Telegram's own ids
+     * become external ids, so importing a newer export later only adds new messages.
+     */
+    public static function telegramAccount(string $path, string $originalName): ?array
+    {
+        if (strtolower(pathinfo($originalName, PATHINFO_EXTENSION)) !== 'json') {
+            return null;
+        }
+        $json = json_decode(self::toUtf8((string) file_get_contents($path)), true);
+        if (!is_array($json) || !isset($json['chats']['list']) || !is_array($json['chats']['list'])) {
+            return null;
+        }
+        $meId = isset($json['personal_information']['user_id']) ? 'user' . $json['personal_information']['user_id'] : null;
+        $chats = [];
+        foreach ($json['chats']['list'] as $c) {
+            if (!isset($c['id']) || empty($c['messages']) || in_array($c['type'] ?? '', ['saved_messages', 'public_channel', 'private_channel'], true)) {
+                continue;
+            }
+            $msgs = [];
+            foreach ($c['messages'] as $m) {
+                if (($m['type'] ?? '') !== 'message' || !isset($m['id'], $m['date_unixtime'])) {
+                    continue;
+                }
+                $text = self::telegramText($m['text'] ?? '');
+                $kind = 'text';
+                if ($text === '') {
+                    if (!isset($m['media_type']) && !isset($m['photo']) && !isset($m['file'])) {
+                        continue;
+                    }
+                    $kind = 'media';
+                    $text = '[' . ($m['media_type'] ?? (isset($m['photo']) ? 'photo' : 'file')) . ']';
+                }
+                $msgs[] = [
+                    'external_id' => 'tg' . $c['id'] . '_' . $m['id'],
+                    'ts' => (int) $m['date_unixtime'],
+                    'body' => $text,
+                    'from_me' => $meId !== null && ($m['from_id'] ?? null) === $meId,
+                    'sender' => self::cleanName((string) ($m['from'] ?? '')),
+                    'kind' => $kind,
+                ];
+            }
+            if ($msgs) {
+                $chats[] = ['external_id' => 'tg' . $c['id'], 'title' => (string) ($c['name'] ?? 'Telegram'), 'messages' => $msgs];
+            }
+        }
+        return $chats ?: null;
+    }
+
     public static function parseTelegram(array $json): array
     {
         $chat = $json;
