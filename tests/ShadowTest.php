@@ -69,11 +69,11 @@ test('Shadow: can be switched off, and excluded chats are never drafted', functi
     $uid = sync_user('Kim');
     Database::pdo()->prepare('UPDATE users SET shadow_mode = 0 WHERE id = ?')->execute([$uid]);
     Sync::ingest($uid, 'Kim', 'whatsapp', [['external_id' => 'k@s.whatsapp.net', 'title' => 'K', 'messages' => [wa_msg('k1', time() - 3, 'hey')]]]);
-    T::eq(0, (int) Database::pdo()->query("SELECT COUNT(*) FROM jobs WHERE user_id = {$uid}")->fetchColumn(), 'switched off: nothing is queued');
+    T::eq(0, (int) Database::pdo()->query("SELECT COUNT(*) FROM jobs WHERE user_id = {$uid} AND kind = 'shadow.draft'")->fetchColumn(), 'switched off: nothing is queued');
     Database::pdo()->prepare("UPDATE users SET shadow_mode = 1 WHERE id = ?")->execute([$uid]);
     Database::pdo()->prepare("UPDATE conversations SET ai_policy = 'exclude' WHERE user_id = ?")->execute([$uid]);
     Sync::ingest($uid, 'Kim', 'whatsapp', [['external_id' => 'k@s.whatsapp.net', 'title' => 'K', 'messages' => [wa_msg('k2', time() - 1, 'hey?')]]]);
-    T::eq(0, (int) Database::pdo()->query("SELECT COUNT(*) FROM jobs WHERE user_id = {$uid}")->fetchColumn(), 'excluded chats are ignored');
+    T::eq(0, (int) Database::pdo()->query("SELECT COUNT(*) FROM jobs WHERE user_id = {$uid} AND kind = 'shadow.draft'")->fetchColumn(), 'excluded chats are ignored');
 });
 
 test('AI policy: changing it drops cached pools, deleting a chat drops its shadow drafts', function () {

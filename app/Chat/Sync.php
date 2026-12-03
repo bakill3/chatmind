@@ -106,6 +106,7 @@ final class Sync
             } catch (\Throwable $e) {
                 error_log('shadow: ' . $e->getMessage());
             }
+            Embeddings::schedule($userId);
         }
         return ['conversations' => $newConversations, 'messages' => $newMessages, 'touched' => $touched];
     }

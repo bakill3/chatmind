@@ -7,6 +7,24 @@ if (str_ends_with(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/models')) 
     echo json_encode(['data' => [['id' => 'fake']]]);
     return;
 }
+if (str_ends_with(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/embeddings')) {
+    // Bag of words in 16 buckets, with a few synonyms sharing a bucket, so tests can
+    // check that search finds a message by meaning without sharing a single word.
+    $same = ['ferias' => 'vacation', 'férias' => 'vacation', 'holiday' => 'vacation', 'praia' => 'beach'];
+    $data = [];
+    foreach ((array) $in['input'] as $i => $text) {
+        $v = array_fill(0, 300, 0.0);
+        $text = preg_replace('/^(title: none \| text: |task: search result \| query: )/', '', mb_strtolower((string) $text));
+        preg_match_all('/[\p{L}]{3,}/u', $text, $m);
+        foreach ($m[0] as $w) {
+            $v[crc32($same[$w] ?? $w) % 16] += 1.0;
+        }
+        $v[299] = 0.01;
+        $data[] = ['index' => $i, 'embedding' => $v];
+    }
+    echo json_encode(['data' => $data]);
+    return;
+}
 $system = (string) ($in['messages'][0]['content'] ?? '');
 $user = end($in['messages'])['content'] ?? '';
 $user = is_array($user) ? implode(' ', array_column($user, 'text')) : (string) $user;

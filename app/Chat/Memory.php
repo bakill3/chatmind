@@ -10,9 +10,9 @@ use ChatMind\Llm\Client;
  * Memory: find things in your own chats, and answer questions only from what the
  * messages say, citing them.
  *
- * Search is full-text (SQLite FTS5 or MySQL FULLTEXT), so it runs instantly on a
- * laptop with no extra model. Answers are grounded: the model sees numbered excerpts
- * and must cite them. An answer that cites nothing, or cites excerpts that do not
+ * Search is full-text (SQLite FTS5 or MySQL FULLTEXT), fused with semantic matches
+ * when message embeddings exist (see Embeddings), and falls back to full-text alone.
+ * Answers are grounded: the model sees numbered excerpts and must cite them. An answer that cites nothing, or cites excerpts that do not
  * exist, is replaced by "not found" instead of being shown.
  */
 final class Memory
@@ -100,11 +100,36 @@ final class Memory
         }
         $stmt = $pdo->prepare($sql);
         $stmt->execute($args);
+        $rows = $stmt->fetchAll();
+
+        // Hybrid: fuse full-text hits with the nearest messages by meaning (reciprocal
+        // rank fusion), so a paraphrase or another language still finds the message.
+        $near = Embeddings::nearest($userId, $query, $limit, $conversationId, $forAi);
+        if ($near) {
+            $rank = [];
+            foreach (array_values(array_column($rows, 'id')) as $i => $id) {
+                $rank[(int) $id] = 1 / (60 + $i);
+            }
+            $i = 0;
+            foreach ($near as $id => $sim) {
+                $rank[$id] = ($rank[$id] ?? 0) + 1 / (60 + $i++);
+            }
+            arsort($rank);
+            $ids = array_slice(array_keys($rank), 0, $limit);
+            $byId = array_column($rows, null, 'id');
+            if ($missing = array_values(array_diff($ids, array_keys($byId)))) {
+                $in = implode(',', array_fill(0, count($missing), '?'));
+                $more = $pdo->prepare("SELECT {$cols} FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id IN ({$in})");
+                $more->execute($missing);
+                $byId += array_column($more->fetchAll(), null, 'id');
+            }
+            $rows = array_values(array_filter(array_map(static fn ($id) => $byId[$id] ?? null, $ids)));
+        }
         return array_map(static fn ($r) => [
             'id' => (int) $r['id'], 'conversation_id' => (int) $r['conversation_id'], 'title' => (string) $r['title'],
             'sender' => (string) $r['sender'], 'mine' => $r['me'] !== null && $r['sender'] === $r['me'],
             'body' => self::shown($r), 'sent_at' => $r['sent_at'],
-        ], $stmt->fetchAll());
+        ], $rows);
     }
 
     /** What a message says: its text, or what its voice note or photo says. */

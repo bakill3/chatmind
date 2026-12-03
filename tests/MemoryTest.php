@@ -87,3 +87,34 @@ test('Photos: described by the vision model, searchable by their text, labelled 
     T::eq(1, count($hits), 'text read from the photo is searchable');
     T::ok(str_starts_with($hits[0]['body'], '[photo] A receipt'), 'got: ' . $hits[0]['body']);
 });
+
+test('Semantic search: finds a message by meaning, keeps exclusions, survives a missing model', function () {
+    Config::set('LLM_BASE_URL', fake_llm());
+    Config::set('EMBED_MODEL', 'fake-embed');
+    $u = sync_user('Se');
+    $t = time() - 86400;
+    Sync::ingest($u, 'Se', 'whatsapp', [
+        ['external_id' => 's1@s.whatsapp.net', 'title' => 'Rui', 'messages' => [wa_msg('s1', $t, 'as férias no Algarve foram ótimas'), wa_msg('s2', $t + 5, 'reunião amanhã cedo no escritório', true)]],
+        ['external_id' => 's2@s.whatsapp.net', 'title' => 'Eva', 'messages' => [wa_msg('s3', $t, 'férias secretas do grupo')]],
+    ]);
+    $queued = (int) Database::pdo()->query("SELECT COUNT(*) FROM jobs WHERE user_id = {$u} AND kind = 'memory.embed'")->fetchColumn();
+    T::eq(1, $queued, 'new messages queue one embedding job');
+    T::eq([], Memory::search($u, 'vacation', 5), 'before embedding: no shared word, nothing found');
+    $n = 0;
+    while ($rows = \ChatMind\Chat\Embeddings::pending($u)) {
+        $n += \ChatMind\Chat\Embeddings::run($rows);
+    }
+    T::eq(3, $n);
+    $hits = Memory::search($u, 'vacation', 5);
+    T::eq(2, count($hits), 'both holiday messages, not the meeting');
+    T::ok(!in_array('reunião amanhã cedo no escritório', array_column($hits, 'body'), true), 'unrelated messages stay out');
+    $eva = (int) Database::pdo()->query("SELECT id FROM conversations WHERE user_id = {$u} AND title = 'Eva'")->fetchColumn();
+    Database::pdo()->exec("UPDATE conversations SET ai_policy = 'exclude' WHERE id = {$eva}");
+    T::eq(1, count(Memory::search($u, 'vacation', 5, null, true)), 'excluded chats never reach the AI');
+    T::eq('reunião amanhã cedo no escritório', Memory::search($u, 'escritório', 5)[0]['body'], 'full-text hits still come first');
+    Config::set('LLM_BASE_URL', 'http://127.0.0.1:1/v1');
+    T::eq(1, count(Memory::search($u, 'algarve', 5)), 'model down: full-text alone still works');
+    Config::set('LLM_BASE_URL', fake_llm());
+    \ChatMind\Chat\Conversations::delete($u, $eva);
+    T::eq(0, (int) Database::pdo()->query("SELECT COUNT(*) FROM message_vectors v LEFT JOIN messages m ON m.id = v.message_id WHERE m.id IS NULL")->fetchColumn(), 'deleted messages take their vectors along');
+});

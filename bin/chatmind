@@ -154,6 +154,7 @@ switch ($cmd) {
                         if (ChatMind\Chat\Transcriber::pending($uid, 1)) {
                             ChatMind\Jobs\Queue::push($uid, 'media.transcribe', [], 1); // keep going in batches
                         }
+                        ChatMind\Chat\Embeddings::schedule($uid);
                         return $r;
                     })((int) $job['user_id']),
                     'media.describe' => (static function (int $uid): array {
@@ -161,7 +162,18 @@ switch ($cmd) {
                         if (ChatMind\Chat\Describer::pending($uid, 1)) {
                             ChatMind\Jobs\Queue::push($uid, 'media.describe', [], 10);
                         }
+                        ChatMind\Chat\Embeddings::schedule($uid); // descriptions are searchable by meaning too
                         return $r;
+                    })((int) $job['user_id']),
+                    'memory.embed' => (static function (int $uid): int {
+                        $n = 0;
+                        for ($i = 0; $i < 20 && ($rows = ChatMind\Chat\Embeddings::pending($uid)); $i++) {
+                            $n += ChatMind\Chat\Embeddings::run($rows);
+                        }
+                        if (ChatMind\Chat\Embeddings::pending($uid, 1)) {
+                            ChatMind\Jobs\Queue::push($uid, 'memory.embed', [], 1); // yield to other jobs, then go on
+                        }
+                        return $n;
                     })((int) $job['user_id']),
                     default => throw new RuntimeException('unknown job kind ' . $job['kind']),
                 };
@@ -379,6 +391,26 @@ switch ($cmd) {
         fwrite(STDOUT, "  done: {$total[0]} voice notes transcribed, {$total[1]} unreadable\n");
         break;
 
+    case 'embed':
+        // Backfill semantic search: embed every message not done yet (php bin/chatmind embed --user=ID [--reset]).
+        Database::pdo();
+        if (ChatMind\Chat\Embeddings::model() === null) {
+            fwrite(STDERR, "EMBED_MODEL is off.\n");
+            exit(1);
+        }
+        $uid = (int) (preg_grep('/^--user=/', $argv) ? substr((string) current(preg_grep('/^--user=/', $argv)), 7) : Database::pdo()->query('SELECT MIN(id) FROM users')->fetchColumn());
+        if (in_array('--reset', $argv, true)) {
+            ChatMind\Chat\Embeddings::reset($uid);
+        }
+        $t0 = microtime(true);
+        $n = 0;
+        while ($rows = ChatMind\Chat\Embeddings::pending($uid)) {
+            $n += ChatMind\Chat\Embeddings::run($rows);
+            fwrite(STDOUT, sprintf("\r  %d embedded (%.0f/s)", $n, $n / max(0.001, microtime(true) - $t0)));
+        }
+        fwrite(STDOUT, "\n  done: {$n} messages embedded with " . ChatMind\Chat\Embeddings::model() . "\n");
+        break;
+
     case 'describe':
         // Backfill: describe every photo not done yet with the vision model (php bin/chatmind describe --user=ID [--limit=N]).
         Database::pdo();
@@ -457,6 +489,12 @@ switch ($cmd) {
     php bin/chatmind doctor              Check your environment
     php bin/chatmind eval [variant]      Benchmark replies against your real ones (eval list, eval compare a b)
     php bin/chatmind export-dataset <id>  Export fine-tuning data (JSONL) for a conversation
+    php bin/chatmind search|ask "..."    Search your chats, or ask a question answered from them
+    php bin/chatmind transcribe          Transcribe voice notes (faster-whisper)
+    php bin/chatmind describe            Describe photos and read their text (VISION_MODEL)
+    php bin/chatmind embed [--reset]     Build semantic search vectors (EMBED_MODEL)
+    php bin/chatmind backup [list]       Snapshot the database, or list snapshots and account events
+    php bin/chatmind mcp                 MCP server (stdio) for other AI tools, read-only
     php bin/chatmind migrate             Create the database schema
 
 
