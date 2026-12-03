@@ -113,6 +113,7 @@ final class Drafter
             // Thin chats are judged against the cross-chat profile, like the prompt uses.
             'style_fp' => ($chatFp && $chatFp['messages'] >= 40) ? $chatFp : ($globalFp ?? $chatFp),
             'vocab' => PromptBuilder::vocabulary($all, $me),
+            'dialect' => isset($off['dialect']) ? null : ($in['dialect'] ?? null),
             'ablate' => array_keys($off),
         ];
     }
@@ -137,6 +138,7 @@ final class Drafter
             'rejected' => Conversations::replies($c['id'], 'rejected', 4),
             'approved_elsewhere' => Conversations::approvedElsewhere($userId, $c['id'], 3),
             'pool' => ($c['ai_policy'] ?? 'default') === 'isolated' ? [] : Examples::pool($userId, (int) $c['id']),
+            'dialect' => Dialect::forUser($userId),
         ];
     }
 
@@ -225,12 +227,14 @@ final class Drafter
             if ($w['reason'] !== null && $n > 1) {
                 continue; // a draft that still failed its checks is never chosen
             }
-            $cands[] = ['reply' => $w['reply'], 'score' => $score ? (float) $score($w['reply']) : 0.0, 'i' => $i] + $w;
+            $cands[] = ['reply' => $w['reply'], 'score' => $score ? (float) $score($w['reply']) : 0.0, 'i' => $i,
+                // Words from a dialect the user does not write in ("a gente", "te mando"): ranked last.
+                'foreign' => !empty($d['dialect']) ? count(Dialect::foreign($w['reply'], $d['dialect'])) : 0] + $w;
         }
         if (!$cands) {
             return $first + ['candidates' => []];
         }
-        usort($cands, static fn ($a, $b) => $b['score'] <=> $a['score']);
+        usort($cands, static fn ($a, $b) => [$a['foreign'] > 0, $b['score']] <=> [$b['foreign'] > 0, $a['score']]);
         $top = $cands[0];
         return ['reply' => $top['reply'], 'attempts' => $top['attempts'], 'reason' => $top['reason'],
             'candidates' => array_map(static fn ($c) => ['reply' => $c['reply'], 'score' => $c['score'], 'i' => $c['i']], $cands)];
