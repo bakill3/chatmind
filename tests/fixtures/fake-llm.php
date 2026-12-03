@@ -7,6 +7,12 @@ if (str_ends_with(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/models')) 
     echo json_encode(['data' => [['id' => 'fake']]]);
     return;
 }
+if (($in['model'] ?? '') === 'flaky-model' && !is_file($flag = sys_get_temp_dir() . '/cm-flaky-' . ($_SERVER['SERVER_PORT'] ?? ''))) {
+    touch($flag); // first request after a model swap: 500, then fine
+    http_response_code(500);
+    echo json_encode(['error' => ['message' => 'llama-server not ready']]);
+    return;
+}
 if (($in['model'] ?? '') === 'missing-model') {
     http_response_code(404);
     echo json_encode(['error' => ['message' => 'model "missing-model" not found, try pulling it first']]);

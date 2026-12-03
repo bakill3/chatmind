@@ -18,6 +18,7 @@ final class Client
     private int $timeout;
     /** Used once if the default model is missing or fails to load (LLM_FALLBACK_MODEL). */
     private ?string $fallback = null;
+    private const RETRY_PAUSE_US = 2_000_000;
 
     public function __construct(?string $model = null)
     {
@@ -81,7 +82,17 @@ final class Client
     private function withFallback(callable $call, ?callable $canRetry = null): string
     {
         try {
-            return $call();
+            try {
+                return $call();
+            } catch (RuntimeException $e) {
+                // Ollama can answer 500 to the first request right after it swaps models
+                // (seen with gemma4 after qwen3.5 was evicted). Same model, once more.
+                if ($e->getMessage() !== 'llm_http_500' || ($canRetry && !$canRetry())) {
+                    throw $e;
+                }
+                usleep(self::RETRY_PAUSE_US);
+                return $call();
+            }
         } catch (RuntimeException $e) {
             $loadFailure = in_array($e->getMessage(), ['llm_model_missing', 'llm_http_500'], true);
             if ($this->fallback === null || !$loadFailure || ($canRetry && !$canRetry())) {

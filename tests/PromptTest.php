@@ -147,3 +147,13 @@ test('Prompt: a reply that runs on into the transcript is cut where the other si
     T::eq('Siga', $c("Siga\nGabriel Brandão (me): amanhã falamos"));
     T::eq("Text: o recibo diz 4€\nboa", $c("Text: o recibo diz 4€\nboa"), 'other labels are left alone');
 });
+
+test('Client: a 500 right after a model swap is retried once on the same model', function () {
+    $url = fake_llm();
+    \ChatMind\Config::set('LLM_BASE_URL', $url);
+    @unlink(sys_get_temp_dir() . '/cm-flaky-' . parse_url($url, PHP_URL_PORT));
+    $c = new \ChatMind\Llm\Client('flaky-model');
+    T::eq('bora ya', $c->complete([['role' => 'user', 'content' => 'vens?']]));
+    T::eq('flaky-model', $c->model(), 'no fallback, same model');
+    @unlink(sys_get_temp_dir() . '/cm-flaky-' . parse_url($url, PHP_URL_PORT));
+});
