@@ -29,11 +29,7 @@ final class Describer
 
     public static function schedule(int $userId): void
     {
-        $stmt = Database::pdo()->prepare("SELECT COUNT(*) FROM jobs WHERE user_id = ? AND kind = 'media.describe' AND status IN ('queued', 'running')");
-        $stmt->execute([$userId]);
-        if ((int) $stmt->fetchColumn() === 0) {
-            Queue::push($userId, 'media.describe', [], 10);
-        }
+        Queue::once($userId, 'media.describe', 10);
     }
 
     /** Photos not described yet, newest first. Chats with AI turned off are skipped. */

@@ -40,13 +40,8 @@ final class Transcriber
     /** Queue one transcription job for the user unless one is already waiting. */
     public static function schedule(int $userId): void
     {
-        if (!self::available()) {
-            return;
-        }
-        $stmt = Database::pdo()->prepare("SELECT COUNT(*) FROM jobs WHERE user_id = ? AND kind = 'media.transcribe' AND status IN ('queued', 'running')");
-        $stmt->execute([$userId]);
-        if ((int) $stmt->fetchColumn() === 0) {
-            Queue::push($userId, 'media.transcribe', [], 5);
+        if (self::available()) {
+            Queue::once($userId, 'media.transcribe', 5);
         }
     }
 

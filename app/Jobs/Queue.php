@@ -23,6 +23,18 @@ final class Queue
         return (int) $pdo->lastInsertId();
     }
 
+    /** Queue a batch job unless one of that kind is already waiting or running for this user. */
+    public static function once(int $userId, string $kind, int $delaySeconds = 0): void
+    {
+        $stmt = Database::pdo()->prepare("SELECT COUNT(*) FROM jobs WHERE user_id = ? AND kind = ? AND status IN ('queued', 'running')");
+        $stmt->execute([$userId, $kind]);
+        $busy = (int) $stmt->fetchColumn() > 0;
+        $stmt->closeCursor();
+        if (!$busy) {
+            self::push($userId, $kind, [], $delaySeconds);
+        }
+    }
+
     /** Claim the oldest ready job, or null. The status update is conditional, so two workers never take the same job. */
     public static function claim(?array $kinds = null): ?array
     {
