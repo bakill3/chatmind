@@ -109,3 +109,16 @@ test('Prompt: the reply names the message it answers; echoes are caught', functi
     T::ok(PromptBuilder::echoes('are we still on for saturday 🏔️', 'Are we still on for Saturday? 🏔️'));
     T::ok(!PromptBuilder::echoes('yesss obviously, 7am?', 'Are we still on for Saturday? 🏔️'));
 });
+
+test('Drafter: reply shape follows the user\'s answers to similar messages', function () {
+    T::eq(null, \ChatMind\Chat\Drafter::shape([['me' => 'a'], ['me' => 'b']]), 'too few examples');
+    $s = \ChatMind\Chat\Drafter::shape([['me' => "sim\nàs 8\nlevo vinho"], ['me' => "ok\nbora"], ['me' => "claro\njá vou"], ['me' => 'fixe']]);
+    T::eq(2, $s['lines'], 'median line count');
+    T::ok($s['chars'] >= 5 && $s['chars'] <= 15);
+    $p = \ChatMind\Chat\PromptBuilder::build(['me' => 'Jo', 'others' => ['Ana'], 'fingerprint' => null, 'similar' => [], 'history' => [], 'approved' => [], 'rejected' => [], 'incoming' => 'vens?',
+        'intent' => '', 'tone' => 'match', 'length' => 'match', 'allow_swear' => false, 'personas' => [], 'shape' => ['lines' => 2, 'chars' => 20]]);
+    T::ok(str_contains($p[0]['content'], 'Write 2 lines'), 'prompt states the target');
+    $p = \ChatMind\Chat\PromptBuilder::build(['me' => 'Jo', 'others' => ['Ana'], 'fingerprint' => null, 'similar' => [], 'history' => [], 'approved' => [], 'rejected' => [], 'incoming' => 'vens?',
+        'intent' => '', 'tone' => 'match', 'length' => 'shorter', 'allow_swear' => false, 'personas' => [], 'shape' => ['lines' => 2, 'chars' => 20]]);
+    T::ok(!str_contains($p[0]['content'], 'Write 2 lines'), 'an explicit length choice wins');
+});

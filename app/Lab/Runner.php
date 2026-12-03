@@ -25,7 +25,7 @@ use ChatMind\Llm\Client;
  */
 final class Runner
 {
-    public const VARIANTS = ['naive', 'full', 'no-retrieval', 'no-habits', 'no-polish', 'no-retry', 'v2', 'v2-rerank', 'v2-rerank-no-crosschat'];
+    public const VARIANTS = ['naive', 'full', 'no-retrieval', 'no-habits', 'no-polish', 'no-retry', 'v2', 'v2-rerank', 'v2-rerank-no-crosschat', 'v3', 'v3-rerank'];
 
     /** Words and phrases chat models overuse; flagged only if the user rarely writes them. */
     private const AI_TELLS = [
@@ -43,8 +43,14 @@ final class Runner
         $tracks = $opt['tracks'] ?? ['open', 'intent'];
         // v2 = cross-chat style examples + copy stripping; "-rerank" adds 4 candidates
         // ranked by a separate character-level scorer; "-no-X" switches a stage off.
-        $v2 = str_starts_with($variant, 'v2');
+        // v3 = v2 + a reply-shape target (lines and length of the user's answers to similar
+        // messages). Older variants keep that stage off so their numbers stay comparable.
+        $v3 = str_starts_with($variant, 'v3');
+        $v2 = $v3 || str_starts_with($variant, 'v2');
         $ablate = $v2 ? (preg_match('/-no-([a-z]+)$/', $variant, $mm) ? [$mm[1]] : []) : (str_starts_with($variant, 'no-') ? [substr($variant, 3)] : []);
+        if (!$v3) {
+            $ablate[] = 'shape';
+        }
         $rerank = str_contains($variant, 'rerank') ? self::reranker($data) : null;
         $pools = $v2 ? self::pools($chats, $data['cutoff']) : [];
         $seed = (int) ($opt['seed'] ?? 7);

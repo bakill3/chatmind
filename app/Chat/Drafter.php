@@ -70,6 +70,9 @@ final class Drafter
                 Examples::similar($answering, $in['pool'], 6 - count($similar))
             );
         }
+        // How long, and in how many separate messages, the user answered the most similar
+        // messages: a concrete target instead of a vague 'you may split into lines'.
+        $shape = isset($off['shape']) ? null : self::shape(array_merge($similar, $elsewhere));
         $chatFp = isset($off['habits']) ? null : ($in['chat_fp'] ?? null);
         $globalFp = isset($off['habits']) ? null : ($in['global_fp'] ?? null);
         $sensitive = PromptBuilder::isSensitive($answering);
@@ -95,6 +98,7 @@ final class Drafter
             'length' => in_array($length, PromptBuilder::LENGTHS, true) ? $length : 'match',
             'allow_swear' => !empty($in['allow_swear']),
             'personas' => $in['personas'] ?? [],
+            'shape' => $shape,
         ]);
 
         return [
@@ -229,6 +233,29 @@ final class Drafter
         $top = $cands[0];
         return ['reply' => $top['reply'], 'attempts' => $top['attempts'], 'reason' => $top['reason'],
             'candidates' => array_map(static fn ($c) => ['reply' => $c['reply'], 'score' => $c['score']], $cands)];
+    }
+
+    /**
+     * Median line count and length of the user's replies in the retrieved examples.
+     * Null with fewer than 3 examples: too little evidence to steer by.
+     *
+     * @return array{lines:int, chars:int}|null
+     */
+    public static function shape(array $examples): ?array
+    {
+        if (count($examples) < 3) {
+            return null;
+        }
+        $lines = $chars = [];
+        foreach ($examples as $p) {
+            $l = array_filter(array_map('trim', preg_split('/\R/u', (string) $p['me']) ?: []), static fn ($x) => $x !== '');
+            $lines[] = max(1, count($l));
+            $chars[] = mb_strlen(implode(' ', $l));
+        }
+        sort($lines);
+        sort($chars);
+        $mid = intdiv(count($lines), 2);
+        return ['lines' => min(4, $lines[$mid]), 'chars' => max(2, (int) (round($chars[$mid] / 5) * 5))];
     }
 
     /** Remove lines that repeat what the other person just wrote (small models copy the transcript). */

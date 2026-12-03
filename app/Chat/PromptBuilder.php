@@ -140,6 +140,11 @@ final class PromptBuilder
             $sys[] = '- Length: make it shorter than usual.';
         } elseif ($ctx['length'] === 'longer') {
             $sys[] = '- Length: it can be a bit longer and more detailed than usual.';
+        } elseif (!empty($ctx['shape'])) {
+            ['lines' => $n, 'chars' => $c] = $ctx['shape'];
+            $sys[] = $n > 1
+                ? "- Shape: when {$me} answers messages like this one, they send {$n} short separate messages, about {$c} characters in total. Write {$n} lines, one message per line."
+                : "- Shape: when {$me} answers messages like this one, they send one single message of about {$c} characters.";
         }
 
         if ($ctx['personas']) {
