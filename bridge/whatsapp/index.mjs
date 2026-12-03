@@ -476,6 +476,22 @@ async function tick() {
     return;
   }
   warned = false;
+  // Messages the user confirmed in ChatMind. Each is tried once and always reported back.
+  for (const o of res.outbox ?? []) {
+    const session = sessions.get(o.user_id);
+    let ok = false;
+    let error = null;
+    try {
+      if (!session?.sock || !session.opened || session.stopped) throw new Error('WhatsApp is not connected');
+      await session.sock.sendMessage(o.chat, { text: o.body });
+      ok = true;
+      log(`user ${o.user_id}: sent outbox #${o.id}`);
+    } catch (e) {
+      error = e.message;
+      log(`user ${o.user_id}: outbox #${o.id} failed`, e.message);
+    }
+    await api('sent', { id: o.id, ok, error }).catch((e) => log('sent report failed', e.message));
+  }
   const wanted = new Map((res.sessions ?? []).map((s) => [s.user_id, s]));
   for (const s of wanted.values()) {
     const existing = sessions.get(s.user_id);

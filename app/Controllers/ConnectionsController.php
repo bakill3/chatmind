@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace ChatMind\Controllers;
 
 use ChatMind\Chat\Media;
+use ChatMind\Chat\Outbox;
 use ChatMind\Chat\Profile;
 use ChatMind\Chat\Sync;
 use ChatMind\Database;
@@ -83,8 +84,12 @@ final class ConnectionsController
         $stmt->execute([$provider]);
         $sessions = [];
         $known = [];
+        $connected = [];
         foreach ($stmt->fetchAll() as $row) {
             $known[(int) $row['user_id']] = true;
+            if ($row['status'] === 'connected') {
+                $connected[] = (int) $row['user_id'];
+            }
             $action = in_array($row['status'], self::RUNNING, true) ? 'run' : ($row['status'] === 'logout' ? 'logout' : null);
             if ($action !== null) {
                 $sessions[] = ['user_id' => (int) $row['user_id'], 'action' => $action, 'user_name' => $row['name']];
@@ -98,7 +103,19 @@ final class ConnectionsController
                 $sessions[] = ['user_id' => (int) $id, 'action' => 'logout', 'user_name' => null];
             }
         }
-        Response::json(['ok' => true, 'sessions' => $sessions]);
+        // Messages the user confirmed in ChatMind, for sessions that are connected.
+        $outbox = $provider === 'whatsapp' ? Outbox::claim($connected) : [];
+        Response::json(['ok' => true, 'sessions' => $sessions, 'outbox' => $outbox]);
+    }
+
+    /** Bridge: outcome of an outbox send. */
+    public static function sent(array $p): void
+    {
+        Bridge::verify();
+        self::provider($p);
+        $in = Bridge::input();
+        Outbox::result((int) ($in['id'] ?? 0), !empty($in['ok']), isset($in['error']) ? (string) $in['error'] : null);
+        Response::json(['ok' => true]);
     }
 
     public static function state(array $p): void

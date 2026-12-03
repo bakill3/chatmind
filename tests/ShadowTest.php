@@ -37,6 +37,8 @@ test('Queue: jobs are delayed, claimed once and retried on failure', function ()
 });
 
 test('Shadow: drafts live incoming messages and pairs them with the real reply', function () {
+    // Earlier tests may leave jobs behind: this one counts and claims only its own.
+    $mine = static fn (int $uid) => (int) Database::pdo()->query("SELECT COUNT(*) FROM jobs WHERE kind = 'shadow.draft' AND status = 'queued' AND user_id = {$uid}")->fetchColumn();
     Config::set('LLM_BASE_URL', fake_llm());
     Config::set('LLM_MODEL', 'fake');
     $uid = sync_user('Jo');
@@ -45,9 +47,10 @@ test('Shadow: drafts live incoming messages and pairs them with the real reply',
     $chat = static fn (array $m) => [['external_id' => 's@s.whatsapp.net', 'title' => 'Sam', 'messages' => $m]];
     // History is old: no drafts for it.
     Sync::ingest($uid, 'Jo', 'whatsapp', $chat([wa_msg('h1', $t - 86400, 'old msg'), wa_msg('h2', $t - 86300, 'old reply', true)]));
-    T::eq(0, Queue::pending('shadow.draft'), 'history sync does not trigger drafts');
+    T::eq(0, $mine($uid), 'history sync does not trigger drafts');
     Sync::ingest($uid, 'Jo', 'whatsapp', $chat([wa_msg('l1', $t - 5, 'bora jantar?')]));
-    T::eq(1, Queue::pending('shadow.draft'), 'a fresh incoming message queues one draft');
+    T::eq(1, $mine($uid), 'a fresh incoming message queues one draft');
+    Database::pdo()->exec("UPDATE jobs SET status = 'done' WHERE user_id <> {$uid}");
     Database::pdo()->exec("UPDATE jobs SET run_after = '2000-01-01 00:00:00'");
     $job = Queue::claim(['shadow.draft']);
     $sid = Shadow::draft($uid, (int) $job['payload']['conversation'], (int) $job['payload']['trigger']);
