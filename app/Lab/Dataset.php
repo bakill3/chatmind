@@ -140,7 +140,6 @@ final class Dataset
         return $data;
     }
 
-    /** @return array<int, array{me:string, title:string, participants:list<string>, msgs:list<array>}> */
     /** @return array{0:string,1:string} [dev cutoff, sealed cutoff]: 85th and 95th time percentile */
     private static function splitTimes(array $times): array
     {
@@ -150,10 +149,14 @@ final class Dataset
 
     /**
      * Fine-tuning data (chat JSONL) from every reply before the dev cutoff, so a LoRA
-     * trained on it is never tested on replies it has seen. Excluded chats are skipped.
+     * trained on it is never tested on replies it has seen.
+     *
+     * The adapter's weights are shared by every chat, so anything it memorises can surface
+     * anywhere. Left out: excluded and isolated chats, replies holding contact details or
+     * account numbers (see private()), and exact duplicates.
      *
      * @param resource $handle
-     * @return array{examples:int, cutoff:string}
+     * @return array{examples:int, cutoff:string, skipped:array{isolated:int, private:int, duplicate:int}}
      */
     public static function exportTraining(int $userId, $handle, int $contextTurns = 8): array
     {
@@ -174,32 +177,64 @@ final class Dataset
         }
         [$cutoff] = self::splitTimes($times);
         $n = 0;
+        $skipped = ['isolated' => 0, 'private' => 0, 'duplicate' => 0];
+        $seen = [];
         foreach ($all as [$c, $bursts, $i]) {
             if ($bursts[$i]['at'] >= $cutoff) {
                 continue;
             }
+            if ($c['policy'] === 'isolated') {
+                $skipped['isolated']++;
+                continue;
+            }
+            if (self::private($bursts[$i]['text'])) {
+                $skipped['private']++;
+                continue;
+            }
             $me = (string) $c['me'];
             $context = array_map(
-                static fn ($b) => ($b['mine'] ? $me . ' (me)' : $b['sender']) . ': ' . str_replace("\n", ' / ', $b['text']),
+                static fn ($b) => ($b['mine'] ? $me . ' (me)' : $b['sender']) . ': ' . self::redact(str_replace("\n", ' / ', $b['text'])),
                 array_slice($bursts, max(0, $i - $contextTurns), min($i, $contextTurns))
             );
-            fwrite($handle, json_encode(['messages' => [
+            $line = json_encode(['messages' => [
                 ['role' => 'system', 'content' => "You are {$me}, chatting on " . ($c['title'] !== '' ? "a chat called \"{$c['title']}\"" : 'a messaging app') . ". Reply exactly the way {$me} writes. Separate messages with new lines."],
                 ['role' => 'user', 'content' => implode("\n", $context)],
                 ['role' => 'assistant', 'content' => $bursts[$i]['text']],
-            ]], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
+            ]], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) . "\n";
+            if (isset($seen[$h = md5($line)])) {
+                $skipped['duplicate']++;
+                continue;
+            }
+            $seen[$h] = true;
+            fwrite($handle, $line);
             $n++;
         }
-        return ['examples' => $n, 'cutoff' => $cutoff];
+        return ['examples' => $n, 'cutoff' => $cutoff, 'skipped' => $skipped];
     }
 
+    /** Email addresses, links, phone or account numbers (7+ digits, IBANs). */
+    private const PRIVATE = '/[\w.+-]+@[\w-]+\.[\w.]+|https?:\/\/\S+|www\.\S+|\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,}|\d(?:[ .-]?\d){6,}/u';
+
+    /** A reply holding contact details or account numbers is never trained on. */
+    public static function private(string $text): bool
+    {
+        return (bool) preg_match(self::PRIVATE, $text);
+    }
+
+    /** The same details in the context are masked. */
+    public static function redact(string $text): string
+    {
+        return (string) preg_replace(self::PRIVATE, '[…]', $text);
+    }
+
+    /** @return array<int, array{me:string, title:string, policy:string, participants:list<string>, msgs:list<array>}> */
     public static function chats(int $userId): array
     {
         $out = [];
-        $stmt = Database::pdo()->prepare("SELECT id, me, title, participants_json FROM conversations WHERE user_id = ? AND me IS NOT NULL AND ai_policy <> 'exclude'");
+        $stmt = Database::pdo()->prepare("SELECT id, me, title, ai_policy, participants_json FROM conversations WHERE user_id = ? AND me IS NOT NULL AND ai_policy <> 'exclude'");
         $stmt->execute([$userId]);
         foreach ($stmt->fetchAll() as $c) {
-            $out[(int) $c['id']] = ['me' => $c['me'], 'title' => $c['title'], 'participants' => json_decode($c['participants_json'], true) ?: [], 'msgs' => []];
+            $out[(int) $c['id']] = ['me' => $c['me'], 'title' => $c['title'], 'policy' => $c['ai_policy'], 'participants' => json_decode($c['participants_json'], true) ?: [], 'msgs' => []];
         }
         $stmt = Database::pdo()->prepare(
             "SELECT m.id, m.conversation_id, m.sender, m.body, m.kind, m.sent_at FROM messages m

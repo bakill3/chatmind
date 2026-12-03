@@ -72,3 +72,35 @@ test('Lab: LoRA export stops before the eval cutoff and skips excluded chats', f
     T::eq('resposta ana 0', $rows[0]['messages'][2]['content']);
     T::ok(str_contains($rows[1]['messages'][1]['content'], 'Lora (me): resposta ana 0'), 'earlier turns are the context');
 });
+
+test('Lab: LoRA export leaves out isolated chats and private details', function () {
+    foreach (['manda para joao.silva@mail.pt', 'liga 912 345 678', 'vê https://x.pt/a', 'PT50 0002 0123 1234 5678 9015 4'] as $t) {
+        T::ok(Dataset::private($t), "private: {$t}");
+    }
+    foreach (['às 21h no 25 de abril', 'paguei 12,50', 'kkkk sim', 'em 2026'] as $t) {
+        T::ok(!Dataset::private($t), "not private: {$t}");
+    }
+    T::eq('liga […] amanha', Dataset::redact('liga 912 345 678 amanha'));
+    $u = sync_user('Iso');
+    $t0 = time() - 200 * 86400;
+    $msgs = static function (string $p, int $days) use ($t0): array {
+        $out = [];
+        for ($d = 0; $d < $days; $d++) {
+            $out[] = wa_msg("{$p}a{$d}", $t0 + $d * 86400, "pergunta {$p} {$d}");
+            $out[] = wa_msg("{$p}b{$d}", $t0 + $d * 86400 + 60, $d === 3 ? 'o meu numero e 912345678' : "resposta {$p} {$d}", true);
+        }
+        return $out;
+    };
+    \ChatMind\Chat\Sync::ingest($u, 'Iso', 'whatsapp', [
+        ['external_id' => 'i1@s.whatsapp.net', 'title' => 'Open', 'messages' => $msgs('open', 40)],
+        ['external_id' => 'i2@s.whatsapp.net', 'title' => 'Closed', 'messages' => $msgs('closed', 40)],
+    ]);
+    \ChatMind\Database::pdo()->exec("UPDATE conversations SET ai_policy = 'isolated' WHERE user_id = {$u} AND title = 'Closed'");
+    $fh = fopen('php://memory', 'w+b');
+    $r = Dataset::exportTraining($u, $fh);
+    rewind($fh);
+    $text = (string) stream_get_contents($fh);
+    T::ok(!str_contains($text, 'resposta closed'), 'isolated chats stay out of shared weights');
+    T::ok(!str_contains($text, '912345678'), 'phone numbers are never trained on');
+    T::ok($r['skipped']['isolated'] > 0 && $r['skipped']['private'] === 1, json_encode($r['skipped']));
+});

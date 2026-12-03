@@ -464,6 +464,7 @@ switch ($cmd) {
         $r = ChatMind\Lab\Dataset::exportTraining($uid, $fh);
         fclose($fh);
         $ok("{$r['examples']} examples (replies before {$r['cutoff']}) written to {$file}");
+        fwrite(STDOUT, "    left out: {$r['skipped']['isolated']} from isolated chats, {$r['skipped']['private']} with contact details, {$r['skipped']['duplicate']} duplicates\n");
         exit(0);
 
     case 'migrate':
