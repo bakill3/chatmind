@@ -123,7 +123,9 @@ Small local models drift toward a generic chat voice ("HAHA seriously? nah man")
 
 To measure all of this, `php bin/chatmind style-test <id>` hides your last real replies in a chat, generates new ones from the history before them, and prints both side by side with scores. Use it to compare models: a 7–8B model like `qwen3:8b` follows the voice noticeably better than a 4B one.
 
-For the closest match, fine-tune. `php bin/chatmind export-dataset <id>` writes every (conversation → your reply) pair as chat-format JSONL, which tools like Unsloth or Axolotl can turn into a LoRA adapter for Ollama.
+For the closest match, fine-tune. `php bin/chatmind export-training --user=ID` writes your replies from every chat (except chats with AI turned off, and never the replies the benchmarks test on) as chat-format JSONL, and [`tools/finetune/train_qlora.py`](tools/finetune/train_qlora.py) turns it into a LoRA adapter that Ollama loads on top of the base model. Point `--dir` at a drive with room: caches, checkpoints and the adapter all go there.
+
+Shadow Mode drafts a reply in the background whenever someone messages you, and compares it with what you actually send from your phone. Nothing is sent. Settings shows how often the draft sounded like you, counted only over the times it meant the same thing: a draft that decided something different is a different decision, not a style miss.
 
 ## Insights
 
@@ -133,7 +135,9 @@ Every conversation gets statistics as soon as it's imported, with no model invol
   <img src="docs/screenshots/insights.png" alt="Insights tab" width="70%">
 </p>
 
-Press Ctrl+K anywhere to search every message you've imported and jump to the exact spot in the chat.
+Press Ctrl+K anywhere to search every message you've imported and jump to the exact spot in the chat. Search matches words and meaning: "birthday dinner" also finds "jantar de anos". Voice notes are transcribed and photos described (with any text in them read), so both are searchable too.
+
+"Ask your chats" answers questions from your messages and cites the ones it used; if they don't say, it says so. The Time Machine shows any day across all your chats, with a calendar of how much you talked and a cited summary of the day.
 
 <p align="center">
   <img src="docs/screenshots/palette.png" alt="Search across all conversations" width="70%">
@@ -248,6 +252,10 @@ CI lints PHP and JavaScript, runs the tests and an HTTP smoke test on PHP 8.1 to
 - [x] WhatsApp, Telegram and Instagram imports
 - [ ] Instagram live sync through a browser extension
 - [x] Style test and fine-tuning dataset export
+- [x] Benchmarks with a sealed test set, two independent judges and blind human tests
+- [x] Shadow Mode, semantic search, voice notes, photos, Ask your chats, Time Machine
+- [x] MCP server, Telegram account import, send through WhatsApp
+- [ ] Results of a LoRA fine-tune against the best base pipeline
 - [ ] Several reply drafts side by side
 - [ ] Signal and Slack exports
 
