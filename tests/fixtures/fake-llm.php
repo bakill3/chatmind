@@ -8,8 +8,12 @@ if (str_ends_with(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/models')) 
     return;
 }
 $system = (string) ($in['messages'][0]['content'] ?? '');
-$user = (string) (end($in['messages'])['content'] ?? '');
+$user = end($in['messages'])['content'] ?? '';
+$user = is_array($user) ? implode(' ', array_column($user, 'text')) : (string) $user;
 $reply = 'bora ya';
+if (str_contains($system, 'describe photos')) {
+    $reply = "A receipt from a beach bar.\nText: Bar da Praia, 2 imperiais 4,00 EUR";
+}
 if (str_contains($system, 'numbered excerpts')) {
     $reply = str_contains($user, 'ghost') ? 'It was on Friday [99].' : 'On Saturday at 8 [1].';
 }

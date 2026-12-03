@@ -65,3 +65,25 @@ test('Transcripts: voice notes become searchable and answerable, but never style
     Memory::rebuild();
     T::eq(1, count(Memory::search($u, 'piscina', 5)), 'rebuild keeps transcripts');
 });
+
+test('Photos: described by the vision model, searchable by their text, labelled as photos', function () {
+    Config::set('LLM_BASE_URL', fake_llm());
+    $u = sync_user('Fi');
+    $t = time() - 86400;
+    Sync::ingest($u, 'Fi', 'whatsapp', [['external_id' => 'f1@s.whatsapp.net', 'title' => 'Rita', 'messages' => [
+        ['external_id' => 'p1', 'sender' => 'Rita', 'body' => '[image]', 'kind' => 'media', 'sent_at' => gmdate('Y-m-d H:i:s', $t)],
+    ]]]);
+    $rel = "media/{$u}/p1.jpg";
+    @mkdir(dirname(\ChatMind\Chat\Media::abs($rel)), 0775, true);
+    file_put_contents(\ChatMind\Chat\Media::abs($rel), "\xFF\xD8\xFFfake");
+    T::ok(\ChatMind\Chat\Media::attach($u, 'whatsapp', 'f1@s.whatsapp.net', 'p1', $rel, 'image/jpeg', 7, null));
+    $queued = (int) Database::pdo()->query("SELECT COUNT(*) FROM jobs WHERE user_id = {$u} AND kind = 'media.describe'")->fetchColumn();
+    T::eq(1, $queued, 'attaching a photo queues a description');
+    $rows = \ChatMind\Chat\Describer::pending($u);
+    T::eq(1, count($rows));
+    T::eq([1, 0], \ChatMind\Chat\Describer::run($rows, new Client('fake')));
+    T::eq([], \ChatMind\Chat\Describer::pending($u), 'done photos are not described again');
+    $hits = Memory::search($u, 'imperiais', 5);
+    T::eq(1, count($hits), 'text read from the photo is searchable');
+    T::ok(str_starts_with($hits[0]['body'], '[photo] A receipt'), 'got: ' . $hits[0]['body']);
+});

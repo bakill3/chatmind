@@ -85,7 +85,7 @@ final class Memory
         $pdo = Database::pdo();
         $where = 'c.user_id = ?' . ($conversationId ? ' AND c.id = ?' : '') . ($forAi ? " AND c.ai_policy <> 'exclude'" : '');
         $args = array_merge([$userId], $conversationId ? [$conversationId] : []);
-        $cols = 'm.id, m.conversation_id, m.sender, m.body, m.kind, m.transcript, m.sent_at, c.title, c.me';
+        $cols = 'm.id, m.conversation_id, m.sender, m.body, m.kind, m.transcript, m.media_mime, m.sent_at, c.title, c.me';
         if (Database::driver() === 'sqlite') {
             self::index();
             $match = implode(' OR ', array_map(static fn ($t) => '"' . str_replace('"', '', $t) . '"' . (mb_strlen($t) >= 4 ? '*' : ''), $terms));
@@ -107,13 +107,19 @@ final class Memory
         ], $stmt->fetchAll());
     }
 
-    /** What a message says: its text, or a voice note's transcript. */
+    /** What a message says: its text, or what its voice note or photo says. */
     public static function shown(array $m): string
     {
         if (($m['kind'] ?? 'text') !== 'text' && (string) ($m['transcript'] ?? '') !== '') {
-            return '[voice note] ' . $m['transcript'];
+            return self::label($m) . ' ' . $m['transcript'];
         }
         return (string) $m['body'];
+    }
+
+    /** "[photo]" for described images, "[voice note]" for transcribed audio. */
+    public static function label(array $m): string
+    {
+        return str_starts_with((string) ($m['media_mime'] ?? ''), 'image/') ? '[photo]' : '[voice note]';
     }
 
     /** A hit with the messages around it, in order. */
@@ -124,7 +130,7 @@ final class Memory
         $key->execute([$hit['id']]);
         $k = (string) $key->fetchColumn();
         $side = static function (string $op, string $dir) use ($pdo, $hit, $k, $around): array {
-            $s = $pdo->prepare("SELECT id, sender, body, kind, transcript, sent_at FROM messages WHERE conversation_id = ?
+            $s = $pdo->prepare("SELECT id, sender, body, kind, transcript, media_mime, sent_at FROM messages WHERE conversation_id = ?
                 AND (COALESCE(sent_at, '') {$op} ? OR (COALESCE(sent_at, '') = ? AND id {$op} ?))
                 ORDER BY COALESCE(sent_at, '') {$dir}, id {$dir} LIMIT " . (int) $around);
             $s->execute([$hit['conversation_id'], $k, $k, $hit['id']]);

@@ -481,7 +481,7 @@ TXT;
             $m = $history[$i];
             $body = match ($m['kind']) {
                 'text' => self::clip(self::oneLine($m['body']), 400),
-                'media' => (string) ($m['transcript'] ?? '') !== '' ? '[voice note] "' . self::clip(self::oneLine($m['transcript']), 400) . '"' : '[media]',
+                'media' => (string) ($m['transcript'] ?? '') !== '' ? Memory::label($m) . ' "' . self::clip(self::oneLine($m['transcript']), 400) . '"' : '[media]',
                 default => null,
             };
             if ($body === null) {
