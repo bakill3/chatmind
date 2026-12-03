@@ -26,7 +26,7 @@ final class Copilot
      *
      * @return list<array{conversation_id:int,title:string,avatar:?string,sender:string,body:string,sent_at:?string,message_id:int}>
      */
-    public static function waiting(int $userId, int $limit = 6): array
+    public static function waiting(int $userId, int $limit = 6, bool $forAi = false): array
     {
         $pdo = Database::pdo();
         $since = gmdate('Y-m-d H:i:s', time() - self::WINDOW_DAYS * 86400);
@@ -35,7 +35,7 @@ final class Copilot
             "SELECT c.id AS cid, c.title, c.avatar_path, c.me, m.id, m.sender, m.body, m.kind, m.sent_at
                FROM conversations c
                JOIN messages m ON m.id = (SELECT m2.id FROM messages m2 WHERE m2.conversation_id = c.id ORDER BY COALESCE(m2.sent_at, '') DESC, m2.id DESC LIMIT 1)
-              WHERE c.user_id = ? AND c.me IS NOT NULL AND c.folder <> 'social' AND m.sent_at >= ?
+              WHERE c.user_id = ? AND c.me IS NOT NULL AND c.folder <> 'social' AND m.sent_at >= ?" . ($forAi ? " AND c.ai_policy <> 'exclude'" : "") . "
               ORDER BY m.sent_at DESC"
         );
         $stmt->execute([$userId, $since]);
@@ -59,11 +59,11 @@ final class Copilot
      *
      * @return list<array{conversation_id:int,title:string,body:string,sent_at:?string,message_id:int}>
      */
-    public static function promises(int $userId, int $limit = 5): array
+    public static function promises(int $userId, int $limit = 5, bool $forAi = false): array
     {
         $stmt = Database::pdo()->prepare(
             "SELECT m.id, m.body, m.sent_at, c.id AS cid, c.title FROM messages m JOIN conversations c ON c.id = m.conversation_id
-              WHERE c.user_id = ? AND m.sender = c.me AND m.kind = 'text' AND m.sent_at >= ?
+              WHERE c.user_id = ? AND m.sender = c.me AND m.kind = 'text' AND m.sent_at >= ?" . ($forAi ? " AND c.ai_policy <> 'exclude'" : "") . "
               ORDER BY m.sent_at DESC LIMIT 2000"
         );
         $stmt->execute([$userId, gmdate('Y-m-d H:i:s', time() - 7 * 86400)]);

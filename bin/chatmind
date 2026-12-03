@@ -280,6 +280,14 @@ switch ($cmd) {
         echo sprintf("%d excerpts read, %.1fs\n", $r['excerpts'], microtime(true) - $t);
         exit(0);
 
+    case 'mcp':
+        // MCP server on stdio, read-only. Add to an MCP client as:
+        //   {"command": "php", "args": ["/path/to/chatmind/bin/chatmind", "mcp", "--user=1"]}
+        Database::pdo();
+        $uid = (int) (preg_grep('/^--user=/', $argv) ? substr((string) current(preg_grep('/^--user=/', $argv)), 7) : Database::pdo()->query('SELECT MIN(id) FROM users')->fetchColumn());
+        (new ChatMind\Mcp\Server($uid))->run();
+        break;
+
     case 'transcribe':
         // Backfill: transcribe every voice note not done yet (php bin/chatmind transcribe --user=ID).
         Database::pdo();
