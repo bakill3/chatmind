@@ -440,6 +440,19 @@ switch ($cmd) {
         $ok("{$n} training examples written to {$file}");
         exit(0);
 
+    case 'export-training':
+        // php bin/chatmind export-training --user=ID [file.jsonl]
+        // All replies before the lab's dev cutoff, for LoRA (see tools/finetune). Private: stays in storage/.
+        Database::pdo();
+        $uid = (int) (preg_grep('/^--user=/', $argv) ? substr((string) current(preg_grep('/^--user=/', $argv)), 7) : Database::pdo()->query('SELECT MIN(id) FROM users')->fetchColumn());
+        $file = current(array_filter(array_slice($argv, 2), static fn ($a) => !str_starts_with($a, '--'))) ?: CM_ROOT . "/storage/exports/training-u{$uid}.jsonl";
+        @mkdir(dirname($file), 0700, true);
+        $fh = fopen($file, 'wb');
+        $r = ChatMind\Lab\Dataset::exportTraining($uid, $fh);
+        fclose($fh);
+        $ok("{$r['examples']} examples (replies before {$r['cutoff']}) written to {$file}");
+        exit(0);
+
     case 'migrate':
         Database::pdo();
         $ok('Database ready (' . Database::driver() . ')');
@@ -490,6 +503,7 @@ switch ($cmd) {
     php bin/chatmind doctor              Check your environment
     php bin/chatmind eval [variant]      Benchmark replies against your real ones (eval list, eval compare a b)
     php bin/chatmind export-dataset <id>  Export fine-tuning data (JSONL) for a conversation
+    php bin/chatmind export-training     Export LoRA data for the whole account, before the eval cutoff
     php bin/chatmind search|ask "..."    Search your chats, or ask a question answered from them
     php bin/chatmind transcribe          Transcribe voice notes (faster-whisper)
     php bin/chatmind describe            Describe photos and read their text (VISION_MODEL)
