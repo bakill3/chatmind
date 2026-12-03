@@ -91,6 +91,12 @@ switch ($cmd) {
         $addr = $argv[2] ?? '127.0.0.1:8000';
         Database::pdo();
         Bridge::key(); // make sure the bridge can authenticate
+        try {
+            ChatMind\Support\Backup::daily();
+        } catch (Throwable $e) {
+            fwrite(STDERR, "  daily backup failed: {$e->getMessage()}
+");
+        }
         $bridge = in_array('--no-bridge', $argv, true) ? null : startBridge("http://{$addr}", $warn);
         // Background worker: Shadow Mode drafts, voice-model retraining.
         @mkdir(CM_ROOT . '/storage/logs', 0775, true);
@@ -279,6 +285,25 @@ switch ($cmd) {
         }
         echo sprintf("%d excerpts read, %.1fs\n", $r['excerpts'], microtime(true) - $t);
         exit(0);
+
+    case 'backup':
+        // php bin/chatmind backup            take a snapshot now
+        // php bin/chatmind backup list       list snapshots and the account history
+        Database::pdo();
+        if (($argv[2] ?? '') === 'list') {
+            foreach (ChatMind\Support\Backup::all() as $b) {
+                fwrite(STDOUT, sprintf("  %s  %6.1f MB  %s\n", gmdate('Y-m-d H:i', $b['time']), $b['size'] / 1048576, basename($b['file'])));
+            }
+            fwrite(STDOUT, "\n  Account history (newest first):\n");
+            foreach (ChatMind\Support\Audit::recent(null, 30) as $ev) {
+                fwrite(STDOUT, "  {$ev['created_at']}  user " . ($ev['user_id'] ?? '-') . "  {$ev['event']}  " . ($ev['ip'] ?? '') . '  ' . ($ev['detail'] ?? '') . "\n");
+            }
+            fwrite(STDOUT, "\n  To restore: stop ChatMind, then copy a snapshot over storage/chatmind.sqlite\n  (delete the -wal and -shm files next to it first).\n");
+            break;
+        }
+        $f = ChatMind\Support\Backup::snapshot('manual');
+        fwrite(STDOUT, $f ? "  Saved {$f}\n" : "  Backups need the SQLite driver.\n");
+        break;
 
     case 'mcp':
         // MCP server on stdio, read-only. Add to an MCP client as:

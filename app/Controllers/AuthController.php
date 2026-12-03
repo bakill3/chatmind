@@ -42,6 +42,7 @@ final class AuthController
         }
         Auth::clearFailures();
         Auth::login($id);
+        \ChatMind\Support\Audit::log('login', $id);
         Response::redirect('/app');
     }
 
@@ -87,7 +88,9 @@ final class AuthController
         $pdo = Database::pdo();
         $pdo->prepare('INSERT INTO users (name, email, password_hash, locale, created_at) VALUES (?, ?, ?, ?, ?)')
             ->execute([$name, $email, password_hash($password, PASSWORD_DEFAULT), I18n::locale(), Database::now()]);
-        Auth::login((int) $pdo->lastInsertId());
+        $newId = (int) $pdo->lastInsertId();
+        \ChatMind\Support\Audit::log('account_created', $newId, ['email' => $email]);
+        Auth::login($newId);
         Response::redirect('/app');
     }
 

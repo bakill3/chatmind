@@ -318,6 +318,10 @@ return [
     'settings.delete_account' => 'Delete account',
     'settings.delete_body' => 'This permanently deletes your account, every imported conversation, all messages and approved replies.',
     'settings.delete_confirm' => 'Permanently delete your account and all data?',
+    'settings.delete_type_email' => 'Type :email to confirm',
+    'settings.delete_wrong_email' => 'The email you typed does not match this account. Nothing was deleted.',
+    'settings.delete_backup_failed' => 'Could not make a safety backup first, so nothing was deleted.',
+    'settings.delete_backup_note' => 'A backup of the database is saved in storage/backups first and kept for 30 days.',
     'settings.delete_forever' => 'Delete everything forever',
     'settings.delete_wrong_password' => 'Wrong password. Nothing was deleted.',
 

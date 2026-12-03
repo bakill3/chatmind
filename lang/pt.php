@@ -304,6 +304,10 @@ return [
     'settings.delete_account' => 'Apagar conta',
     'settings.delete_body' => 'Isto apaga permanentemente a tua conta, todas as conversas importadas, mensagens e respostas aprovadas.',
     'settings.delete_confirm' => 'Apagar permanentemente a tua conta e todos os dados?',
+    'settings.delete_type_email' => 'Escreve :email para confirmar',
+    'settings.delete_wrong_email' => 'O email que escreveste não corresponde a esta conta. Nada foi apagado.',
+    'settings.delete_backup_failed' => 'Não foi possível fazer primeiro uma cópia de segurança, por isso nada foi apagado.',
+    'settings.delete_backup_note' => 'Primeiro é guardada uma cópia da base de dados em storage/backups, mantida durante 30 dias.',
     'settings.delete_forever' => 'Apagar tudo para sempre',
     'settings.delete_wrong_password' => 'Palavra-passe errada. Nada foi apagado.',
 

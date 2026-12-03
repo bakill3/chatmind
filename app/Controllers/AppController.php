@@ -176,9 +176,28 @@ final class AppController
         $user = Auth::require();
         Csrf::verify();
         if (!password_verify((string) ($_POST['password'] ?? ''), self::passwordHash($user['id']))) {
+            \ChatMind\Support\Audit::log('delete_refused', $user['id'], ['why' => 'password']);
             $_SESSION['flash'] = ['type' => 'error', 'message' => t('settings.delete_wrong_password')];
             Response::redirect('/app/settings');
         }
+        // Typing the account email is a second, deliberate step: no autofill or misclick can do it.
+        if (mb_strtolower(trim((string) ($_POST['confirm_email'] ?? ''))) !== mb_strtolower((string) $user['email'])) {
+            \ChatMind\Support\Audit::log('delete_refused', $user['id'], ['why' => 'email']);
+            $_SESSION['flash'] = ['type' => 'error', 'message' => t('settings.delete_wrong_email')];
+            Response::redirect('/app/settings');
+        }
+        // Always recoverable: a full snapshot first. If it fails, nothing is deleted.
+        try {
+            $backup = \ChatMind\Support\Backup::snapshot('before-delete-user' . $user['id']);
+        } catch (\Throwable $e) {
+            error_log('pre-delete backup failed: ' . $e->getMessage());
+            $_SESSION['flash'] = ['type' => 'error', 'message' => t('settings.delete_backup_failed')];
+            Response::redirect('/app/settings');
+        }
+        \ChatMind\Support\Audit::log('account_deleted', $user['id'], [
+            'email' => $user['email'], 'backup' => $backup ? basename($backup) : null,
+            'conversations' => count(Conversations::forUser($user['id'])),
+        ]);
         foreach (Conversations::forUser($user['id']) as $c) {
             Conversations::delete($user['id'], $c['id']);
         }

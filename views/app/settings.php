@@ -86,6 +86,11 @@ use ChatMind\I18n;
           <span><?= e(t('auth.password')) ?></span>
           <input type="password" name="password" required autocomplete="current-password">
         </label>
+        <label class="field">
+          <span><?= e(t('settings.delete_type_email', ['email' => $user['email']])) ?></span>
+          <input type="text" name="confirm_email" required autocomplete="off" spellcheck="false">
+        </label>
+        <p class="small muted"><?= e(t('settings.delete_backup_note')) ?></p>
         <button type="submit" class="btn btn-danger"><?= icon('trash') ?> <?= e(t('settings.delete_forever')) ?></button>
       </form>
     </details>
