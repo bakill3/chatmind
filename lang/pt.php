@@ -385,6 +385,8 @@ return [
     'js.humor' => 'Humor',
     'js.quirks' => 'Hábitos de assinatura',
     'js.reply_score' => ':n% o teu estilo',
+    'js.ranking' => 'A escrever :n rascunhos e a escolher o mais parecido contigo…',
+    'js.reply_ranked' => 'melhor de :n',
     'js.reply_sensitive' => 'mensagem pessoal: sem piadas nem palavrões. Dica: escreve o que queres responder em "O que queres dizer?"',
     'nav.lab' => 'Teste cego',
     'nav.memory' => 'Perguntar às conversas',

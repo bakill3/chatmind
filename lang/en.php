@@ -400,6 +400,8 @@ return [
     'js.humor' => 'Humor',
     'js.quirks' => 'Signature habits',
     'js.reply_score' => ':n% your style',
+    'js.ranking' => 'Writing :n drafts and keeping the one most like you…',
+    'js.reply_ranked' => 'best of :n',
     'js.reply_sensitive' => 'personal message: no jokes or swearing. Tip: say what you want to answer in "What do you want to say?"',
     'nav.lab' => 'Blind test',
     'nav.memory' => 'Ask your chats',

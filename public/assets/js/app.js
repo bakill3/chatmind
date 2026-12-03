@@ -680,12 +680,17 @@
             outText.innerHTML = `<span class="placeholder">${esc(t('thinking'))}</span>`;
             continue;
           }
+          if (event === 'ranking') {
+            outMeta.textContent = t('ranking', { n: msg.n });
+            continue;
+          }
           if (event === 'done') {
             last = { ...payload, reply: msg.reply, model: msg.model };
             outText.textContent = msg.reply;
             outMeta.textContent = [
               t('reply_meta', { model: msg.model, temp: payload.creativity + '%' }),
               msg.score ? t('reply_score', { n: msg.score }) : '',
+              msg.ranked > 1 ? t('reply_ranked', { n: msg.ranked }) : '',
               msg.sensitive ? t('reply_sensitive') : '',
             ].filter(Boolean).join(' · ');
           } else if (msg.delta) {

@@ -7,6 +7,7 @@ use ChatMind\Chat\Conversations;
 use ChatMind\Chat\Drafter;
 use ChatMind\Chat\Personas;
 use ChatMind\Chat\PromptBuilder;
+use ChatMind\Chat\Voice;
 use ChatMind\Http\Auth;
 use ChatMind\Http\Csrf;
 use ChatMind\Http\Response;
@@ -63,7 +64,20 @@ final class ReplyController
                 static fn (string $delta) => self::event(null, ['delta' => $delta]),
                 static fn (string $reason) => self::event('reset', ['reason' => $reason])
             );
+            // Ranking (benchmark v3-rerank: judge AUC 0.745 -> 0.635, passing as you 14% -> 29%):
+            // write two more drafts silently and keep the one the voice model finds most like you.
+            $voice = ($c['ai_policy'] ?? 'default') === 'exclude' ? null : Voice::model($user['id']);
+            $ranked = 1;
+            if ($voice && $out['reason'] === null) {
+                self::event('ranking', ['n' => 3]);
+                $more = Drafter::best($client, $d, $temperature, 2, static fn (string $t) => $voice->prob($t));
+                $ranked += count($more['candidates']);
+                if ($more['candidates'] && $more['candidates'][0]['score'] > $voice->prob($out['reply'])) {
+                    $out = $more;
+                }
+            }
             self::event('done', [
+                'ranked' => $ranked,
                 'reply' => $out['reply'],
                 'model' => $client->model(),
                 'temperature' => $temperature,
