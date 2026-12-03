@@ -122,6 +122,32 @@ The main judge going below 0.5 for qwen3.5 and gemma4 means the ranker now over-
 
 gemma4:e4b sounds the most European Portuguese at a glance but uses "a gente" and "pra" in one draft in ten. ministral writes long, roleplay-like replies with the most invented details. AMÁLIA (a 9B European Portuguese model) is not in the Ollama library yet; it can be imported as a GGUF and run through this same benchmark.
 
+### Confirmation on the sealed final split
+
+The decision was made on dev, then checked once on the sealed final split (the newest 5% of replies, never used for tuning; uses are recorded in `storage/lab/final-ledger.json`):
+
+| v3-rerank, sealed split | Main judge | Word judge | Passing | Echoes | Unsupported | Length error | Latency | VRAM peak |
+|---|---|---|---|---|---|---|---|---|
+| qwen3:8b | 0.646 [0.585, 0.706] | 0.619 [0.548, 0.687] | 30.8% | 11.7% | 4.2% | 1.15 | 2.8 s | 6.7 GB |
+| qwen3.5:9b | 0.561 [0.502, 0.623] | 0.568 [0.500, 0.634] | 35.8% | 0.0% | 1.7% | 1.03 | 2.8 s | 7.4 GB |
+
+Paired: main judge −0.086 [−0.145, −0.026], word judge −0.051 [−0.118, +0.022]. The word-judge direction matches dev, where it was clearly significant. qwen3.5 stopped echoing the other person and invented fewer details at the same latency, and it fits an 8 GB GPU. **qwen3.5:9b is now the default, with qwen3:8b as `LLM_FALLBACK_MODEL`.** The sealed run also surfaced one draft that continued the chat transcript ("Them: ..."); replies are now cut where the other side starts.
+
+### How many candidates
+
+Offline best-of-k over the stored candidates (95 cases where all four models produced six), word judge:
+
+| k | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| qwen3:8b | 0.678 | 0.623 | 0.597 | 0.572 | 0.574 | 0.560 |
+| qwen3.5:9b | 0.633 | 0.581 | 0.556 | 0.514 | 0.506 | 0.499 |
+
+Going from 3 to 4 candidates is the last clear gain; 5 and 6 add little for about 0.4 s each. The Reply Studio, Shadow Mode and the MCP server now rank 4 (the streamed draft plus three more). A pool of one draft per model reached 0.474 on the main judge and 0.560 on the word judge: no better than four from qwen3.5 alone and it needs every model loaded, so it is not used.
+
+### Message splitting
+
+How many separate messages a draft is split into matches the real reply about 36% of the time for both models. A guesser drawing line counts from the user's own distribution (55% one message, 24% two, the rest three or more) matches 30%, so the models are only a little better than chance here. qwen3.5's distribution of line counts is the closest of the four (total variation 0.24, gemma4 0.44: it over-splits).
+
 ## Privacy
 
 Benchmarks stay local: the dataset file is in `storage/lab/` (git-ignored) and runs live in your database. Deleting a conversation or your account removes its cases and judgments.
