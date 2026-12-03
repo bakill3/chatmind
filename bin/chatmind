@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 /*
  * ChatMind CLI
- *   php bin/chatmind serve [host:port]   Start ChatMind + WhatsApp live sync (default 127.0.0.1:8000)
+ *   php bin/chatmind serve [host:port] [--open]   Start ChatMind + WhatsApp live sync (default 127.0.0.1:8000)
  *   php bin/chatmind bridge [url]        Run only the WhatsApp bridge (Apache / Docker setups)
  *   php bin/chatmind doctor              Check PHP extensions, storage, database and the LLM
  *   php bin/chatmind migrate             Create the database schema if missing
@@ -88,14 +88,13 @@ $warn = static fn (string $m) => fwrite(STDOUT, "  \033[33m!\033[0m {$m}\n");
 
 switch ($cmd) {
     case 'serve':
-        $addr = $argv[2] ?? '127.0.0.1:8000';
+        $addr = current(array_filter(array_slice($argv, 2), static fn ($a) => !str_starts_with($a, '--'))) ?: '127.0.0.1:8000';
         Database::pdo();
         Bridge::key(); // make sure the bridge can authenticate
         try {
             ChatMind\Support\Backup::daily();
         } catch (Throwable $e) {
-            fwrite(STDERR, "  daily backup failed: {$e->getMessage()}
-");
+            fwrite(STDERR, "  daily backup failed: {$e->getMessage()}\n");
         }
         $bridge = in_array('--no-bridge', $argv, true) ? null : startBridge("http://{$addr}", $warn);
         // Background worker: Shadow Mode drafts, voice-model retraining.
@@ -106,6 +105,10 @@ switch ($cmd) {
         fwrite(STDOUT, $bridge ? "  WhatsApp live sync: on (log: storage/logs/bridge.log)\n" : '');
         fwrite(STDOUT, is_resource($worker) ? "  Background worker: on (log: storage/logs/worker.log)\n\n" : "\n");
         $public = CM_ROOT . '/public';
+        if (in_array('--open', $argv, true)) {
+            $url = escapeshellarg("http://{$addr}");
+            pclose(popen(PHP_OS_FAMILY === 'Windows' ? "start \"\" {$url}" : (PHP_OS_FAMILY === 'Darwin' ? "open {$url}" : "xdg-open {$url} >/dev/null 2>&1 &"), 'r'));
+        }
         passthru(escapeshellarg(PHP_BINARY) . ' -S ' . escapeshellarg($addr) . ' -t ' . escapeshellarg($public) . ' ' . escapeshellarg($public . '/index.php'), $code);
         foreach ([$bridge, is_resource($worker) ? $worker : null] as $proc) {
             if ($proc) {
@@ -449,7 +452,7 @@ switch ($cmd) {
 
   ChatMind CLI
 
-    php bin/chatmind serve [host:port]   Start ChatMind + WhatsApp live sync (default 127.0.0.1:8000)
+    php bin/chatmind serve [host:port] [--open]   Start ChatMind + WhatsApp live sync (default 127.0.0.1:8000)
     php bin/chatmind bridge [url]        Run only the WhatsApp bridge (Apache / Docker setups)
     php bin/chatmind doctor              Check your environment
     php bin/chatmind eval [variant]      Benchmark replies against your real ones (eval list, eval compare a b)
