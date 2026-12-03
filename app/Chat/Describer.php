@@ -53,7 +53,7 @@ final class Describer
         $done = $failed = 0;
         foreach ($rows as $r) {
             $abs = Media::abs((string) $r['media_path']);
-            if (!is_file($abs) || filesize($abs) > self::MAX_BYTES) {
+            if (!is_file($abs) || filesize($abs) > self::MAX_BYTES || self::animated($abs)) {
                 self::save((int) $r['id'], '');
                 $failed++;
                 continue;
@@ -76,6 +76,16 @@ final class Describer
             }
         }
         return [$done, $failed];
+    }
+
+    /**
+     * Animated WebP (WhatsApp's animated stickers): the vision server cannot decode them
+     * and answers 500, which looks like an outage and would stall the queue.
+     */
+    public static function animated(string $path): bool
+    {
+        $head = (string) @file_get_contents($path, false, null, 0, 21);
+        return strlen($head) === 21 && substr($head, 0, 4) === 'RIFF' && substr($head, 8, 8) === 'WEBPVP8X' && (ord($head[20]) & 0x02) !== 0;
     }
 
     public static function describe(Client $client, string $bytes, string $mime): string

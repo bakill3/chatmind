@@ -139,3 +139,17 @@ test('Time Machine: one day across chats, cited summary, on this day, exclusions
     T::eq([], \ChatMind\Chat\TimeMachine::day($u, '2025-02-30'), 'invalid dates are refused');
     T::eq(2, count(\ChatMind\Chat\TimeMachine::month($u, '2025-06')), 'calendar counts days with messages');
 });
+
+test('Photos: animated stickers are skipped instead of stalling the vision queue', function () {
+    $dir = sys_get_temp_dir() . '/cm-anim-' . getmypid();
+    @mkdir($dir);
+    $webp = static fn (int $flags) => 'RIFF' . pack('V', 30) . 'WEBPVP8X' . pack('V', 10) . chr($flags) . str_repeat("\0", 9);
+    file_put_contents("{$dir}/a.webp", $webp(0x12)); // animation + alpha
+    file_put_contents("{$dir}/s.webp", $webp(0x10)); // alpha only, still image
+    file_put_contents("{$dir}/p.jpg", "\xFF\xD8\xFF\xE0fake");
+    T::ok(\ChatMind\Chat\Describer::animated("{$dir}/a.webp"), 'animated sticker');
+    T::ok(!\ChatMind\Chat\Describer::animated("{$dir}/s.webp"), 'still WebP is described');
+    T::ok(!\ChatMind\Chat\Describer::animated("{$dir}/p.jpg"), 'JPEG is described');
+    array_map('unlink', glob("{$dir}/*"));
+    rmdir($dir);
+});
