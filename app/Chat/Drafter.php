@@ -20,6 +20,9 @@ use RuntimeException;
  */
 final class Drafter
 {
+    /** Drafts ranked per reply (docs/evaluation.md: 4 beat 3, 6 adds little for ~0.4 s each). */
+    public const CANDIDATES = 4;
+
     public const STAGES = ['retrieval', 'habits', 'polish', 'retry'];
 
     /**
@@ -214,11 +217,23 @@ final class Drafter
      * @param callable(string):float|null $score
      * @return array{reply:string, attempts:int, reason:?string, candidates:list<array{reply:string, score:float}>}
      */
-    public static function best(Client $client, array $d, float $temperature, int $n, ?callable $score, array $extra = []): array
+    /**
+     * Candidates written so far count too: pass the streamed first draft as $have (a
+     * write() result) and it is ranked by the same rules as the $n new ones.
+     */
+    public static function best(Client $client, array $d, float $temperature, int $n, ?callable $score, array $extra = [], ?array $have = null): array
     {
         $temps = [$temperature, $temperature + 0.25, max(0.3, $temperature - 0.25), $temperature + 0.45, $temperature + 0.1, max(0.3, $temperature - 0.4)];
         $cands = [];
-        $first = null;
+        $first = $have;
+        $judge = static fn (array $w, int $i) => ['reply' => $w['reply'], 'score' => $score ? (float) $score($w['reply']) : 0.0, 'i' => $i,
+            // Words from a dialect the user does not write in ("a gente", "te mando"): ranked last.
+            'foreign' => !empty($d['dialect']) ? count(Dialect::foreign($w['reply'], $d['dialect'])) : 0,
+            // A time, day or number nobody mentioned: plausible but made up.
+            'invented' => isset($d['known']) ? count(self::unsupported($w['reply'], $d['known'])) : 0] + $w;
+        if ($have !== null && $have['reason'] === null) {
+            $cands[] = $judge($have, -1);
+        }
         for ($i = 0; $i < max(1, $n); $i++) {
             $opt = $extra;
             if (isset($opt['seed'])) {
@@ -226,14 +241,10 @@ final class Drafter
             }
             $w = self::write($client, $d, min(1.4, $temps[$i % count($temps)]), null, null, $opt);
             $first ??= $w;
-            if ($w['reason'] !== null && $n > 1) {
+            if ($w['reason'] !== null && ($n > 1 || $have !== null)) {
                 continue; // a draft that still failed its checks is never chosen
             }
-            $cands[] = ['reply' => $w['reply'], 'score' => $score ? (float) $score($w['reply']) : 0.0, 'i' => $i,
-                // Words from a dialect the user does not write in ("a gente", "te mando"): ranked last.
-                'foreign' => !empty($d['dialect']) ? count(Dialect::foreign($w['reply'], $d['dialect'])) : 0,
-                // A time, day or number nobody mentioned: plausible but made up.
-                'invented' => isset($d['known']) ? count(self::unsupported($w['reply'], $d['known'])) : 0] + $w;
+            $cands[] = $judge($w, $i);
         }
         if (!$cands) {
             return $first + ['candidates' => []];

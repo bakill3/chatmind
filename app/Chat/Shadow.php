@@ -77,7 +77,7 @@ final class Shadow
         $client ??= new Client(self::model($userId));
         $d = Drafter::prepare(Drafter::context($userId, $c, $all));
         $voice = Voice::model($userId);
-        $out = Drafter::best($client, $d, 0.8, $voice ? 3 : 1, $voice ? static fn (string $t) => $voice->prob($t) : null);
+        $out = Drafter::best($client, $d, 0.8, $voice ? Drafter::CANDIDATES : 1, $voice ? static fn (string $t) => $voice->prob($t) : null);
         $pdo->prepare(Database::insertIgnore() . ' INTO shadow_drafts (conversation_id, trigger_id, draft, candidates_json, model, created_at) VALUES (?, ?, ?, ?, ?, ?)')
             ->execute([$cid, max($triggerId, $lastId), $out['reply'], json_encode($out['candidates'], JSON_UNESCAPED_UNICODE), $client->model(), Database::now()]);
         return (int) $pdo->lastInsertId() ?: null;

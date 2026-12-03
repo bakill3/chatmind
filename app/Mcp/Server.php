@@ -142,7 +142,7 @@ final class Server
         $c = Conversations::ensureStats($this->userId, $c);
         $d = Drafter::prepare(Drafter::context($this->userId, $c, Conversations::allMessages($cid), ['intent' => mb_substr($intent, 0, 500)]));
         $voice = Voice::model($this->userId);
-        $out = Drafter::best(new Client($this->model()), $d, 0.8, $voice ? 3 : 1, $voice ? static fn (string $t) => $voice->prob($t) : null);
+        $out = Drafter::best(new Client($this->model()), $d, 0.8, $voice ? Drafter::CANDIDATES : 1, $voice ? static fn (string $t) => $voice->prob($t) : null);
         return $out['reply'];
     }
 

@@ -65,17 +65,14 @@ final class ReplyController
                 static fn (string $delta) => self::event(null, ['delta' => $delta]),
                 static fn (string $reason) => self::event('reset', ['reason' => $reason])
             );
-            // Ranking (benchmark v3-rerank: judge AUC 0.745 -> 0.635, passing as you 14% -> 29%):
-            // write two more drafts silently and keep the one the voice model finds most like you.
+            // Ranking: write more drafts silently and keep the best of all of them, the
+            // streamed one included (docs/evaluation.md: 4 candidates beat 3, 6 adds little).
             $voice = ($c['ai_policy'] ?? 'default') === 'exclude' ? null : Voice::model($user['id']);
             $ranked = 1;
             if ($voice && $out['reason'] === null) {
-                self::event('ranking', ['n' => 3]);
-                $more = Drafter::best($client, $d, $temperature, 2, static fn (string $t) => $voice->prob($t));
-                $ranked += count($more['candidates']);
-                if ($more['candidates'] && $more['candidates'][0]['score'] > $voice->prob($out['reply'])) {
-                    $out = $more;
-                }
+                self::event('ranking', ['n' => Drafter::CANDIDATES]);
+                $out = Drafter::best($client, $d, $temperature, Drafter::CANDIDATES - 1, static fn (string $t) => $voice->prob($t), [], $out);
+                $ranked = count($out['candidates']);
             }
             self::event('done', [
                 'ranked' => $ranked,

@@ -129,3 +129,14 @@ test('Client: the default model falls back once when it is missing, explicit mod
         \ChatMind\Config::set('LLM_FALLBACK_MODEL', '');
     }
 });
+
+test('Drafter: the streamed draft competes with the new ones under the same rules', function () {
+    \ChatMind\Config::set('LLM_BASE_URL', fake_llm());
+    $all = [['sender' => 'Ana', 'body' => 'vens?', 'kind' => 'text', 'sent_at' => '2026-01-01 10:00:00']];
+    $d = \ChatMind\Chat\Drafter::prepare(['me' => 'Me', 'others' => ['Ana'], 'history' => $all, 'all' => $all, 'incoming' => '',
+        'dialect' => \ChatMind\Chat\Dialect::rates(array_fill(0, 80, 'não sei, amanhã vejo isso'))]);
+    $streamed = ['reply' => 'a gente se vê lá', 'attempts' => 1, 'reason' => null];
+    $out = \ChatMind\Chat\Drafter::best(new \ChatMind\Llm\Client('fake'), $d, 0.8, 1, static fn (string $t) => $t === 'a gente se vê lá' ? 0.99 : 0.1, [], $streamed);
+    T::eq(2, count($out['candidates']), 'streamed + new');
+    T::eq('bora ya', $out['reply'], 'a Brazilian slip loses even with a higher voice score');
+});
