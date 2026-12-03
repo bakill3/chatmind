@@ -32,8 +32,25 @@ final class Memory
         }
         $from = (int) $pdo->query("SELECT COALESCE(MAX(rowid), 0) FROM messages_fts")->fetchColumn();
         $pdo->beginTransaction();
-        $pdo->prepare("INSERT INTO messages_fts (rowid, body) SELECT id, body FROM messages WHERE id > ? AND kind = 'text'")->execute([$from]);
+        $pdo->prepare("INSERT INTO messages_fts (rowid, body) SELECT id, CASE WHEN kind = 'text' THEN body ELSE transcript END FROM messages
+                        WHERE id > ? AND (kind = 'text' OR (transcript IS NOT NULL AND transcript <> ''))")->execute([$from]);
         $pdo->commit();
+    }
+
+    /** A voice note got its transcript: make it searchable. */
+    public static function addTranscript(int $messageId, string $text): void
+    {
+        if (Database::driver() !== 'sqlite') {
+            return;
+        }
+        // Catch up first, so this row (maybe newer than unindexed texts) doesn't move the watermark past them.
+        self::index();
+        $pdo = Database::pdo();
+        $has = $pdo->prepare('SELECT COUNT(*) FROM messages_fts WHERE rowid = ?');
+        $has->execute([$messageId]);
+        if ((int) $has->fetchColumn() === 0) {
+            $pdo->prepare('INSERT INTO messages_fts (rowid, body) VALUES (?, ?)')->execute([$messageId, $text]);
+        }
     }
 
     /** Wipe and rebuild, e.g. after deletions (contentless rows cannot be deleted one by one). */
@@ -68,7 +85,7 @@ final class Memory
         $pdo = Database::pdo();
         $where = 'c.user_id = ?' . ($conversationId ? ' AND c.id = ?' : '') . ($forAi ? " AND c.ai_policy <> 'exclude'" : '');
         $args = array_merge([$userId], $conversationId ? [$conversationId] : []);
-        $cols = 'm.id, m.conversation_id, m.sender, m.body, m.sent_at, c.title, c.me';
+        $cols = 'm.id, m.conversation_id, m.sender, m.body, m.kind, m.transcript, m.sent_at, c.title, c.me';
         if (Database::driver() === 'sqlite') {
             self::index();
             $match = implode(' OR ', array_map(static fn ($t) => '"' . str_replace('"', '', $t) . '"' . (mb_strlen($t) >= 4 ? '*' : ''), $terms));
@@ -77,7 +94,7 @@ final class Memory
             $args = array_merge([$match], $args);
         } else {
             $sql = "SELECT {$cols} FROM messages m JOIN conversations c ON c.id = m.conversation_id
-                     WHERE MATCH(m.body) AGAINST(? IN NATURAL LANGUAGE MODE) AND {$where} ORDER BY MATCH(m.body) AGAINST(?) DESC LIMIT " . (int) $limit;
+                     WHERE MATCH(m.body, m.transcript) AGAINST(? IN NATURAL LANGUAGE MODE) AND {$where} ORDER BY MATCH(m.body, m.transcript) AGAINST(?) DESC LIMIT " . (int) $limit;
             $q = implode(' ', $terms);
             $args = array_merge([$q], $args, [$q]);
         }
@@ -86,8 +103,17 @@ final class Memory
         return array_map(static fn ($r) => [
             'id' => (int) $r['id'], 'conversation_id' => (int) $r['conversation_id'], 'title' => (string) $r['title'],
             'sender' => (string) $r['sender'], 'mine' => $r['me'] !== null && $r['sender'] === $r['me'],
-            'body' => (string) $r['body'], 'sent_at' => $r['sent_at'],
+            'body' => self::shown($r), 'sent_at' => $r['sent_at'],
         ], $stmt->fetchAll());
+    }
+
+    /** What a message says: its text, or a voice note's transcript. */
+    public static function shown(array $m): string
+    {
+        if (($m['kind'] ?? 'text') !== 'text' && (string) ($m['transcript'] ?? '') !== '') {
+            return '[voice note] ' . $m['transcript'];
+        }
+        return (string) $m['body'];
     }
 
     /** A hit with the messages around it, in order. */
@@ -98,11 +124,11 @@ final class Memory
         $key->execute([$hit['id']]);
         $k = (string) $key->fetchColumn();
         $side = static function (string $op, string $dir) use ($pdo, $hit, $k, $around): array {
-            $s = $pdo->prepare("SELECT id, sender, body, kind, sent_at FROM messages WHERE conversation_id = ?
+            $s = $pdo->prepare("SELECT id, sender, body, kind, transcript, sent_at FROM messages WHERE conversation_id = ?
                 AND (COALESCE(sent_at, '') {$op} ? OR (COALESCE(sent_at, '') = ? AND id {$op} ?))
                 ORDER BY COALESCE(sent_at, '') {$dir}, id {$dir} LIMIT " . (int) $around);
             $s->execute([$hit['conversation_id'], $k, $k, $hit['id']]);
-            return $s->fetchAll();
+            return array_map(static fn ($m) => ['body' => self::shown($m)] + $m, $s->fetchAll());
         };
         $before = array_reverse($side('<', 'DESC'));
         $after = $side('>', 'ASC');

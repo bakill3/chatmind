@@ -43,3 +43,25 @@ test('Memory: answers must cite real excerpts, excluded chats are not used, dele
     \ChatMind\Chat\Conversations::delete($u, $cid);
     T::eq(0, (int) Database::pdo()->query("SELECT COUNT(*) FROM messages_fts WHERE messages_fts MATCH 'festa'")->fetchColumn(), 'deleted text is gone from the index');
 });
+
+test('Transcripts: voice notes become searchable and answerable, but never style examples', function () {
+    $u = sync_user('Vi');
+    $t = time() - 86400;
+    Sync::ingest($u, 'Vi', 'whatsapp', [['external_id' => 'v1@s.whatsapp.net', 'title' => 'Ze', 'messages' => [
+        wa_msg('v1', $t, 'oi', true), ['external_id' => 'v2', 'sender' => 'Ze', 'body' => '[voice note]', 'kind' => 'media', 'sent_at' => gmdate('Y-m-d H:i:s', $t + 5)],
+    ]]]);
+    $id = (int) Database::pdo()->query("SELECT m.id FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE c.user_id = {$u} AND m.kind = 'media'")->fetchColumn();
+    T::eq([], Memory::search($u, 'piscina', 5));
+    \ChatMind\Chat\Transcriber::save($id, 'amanhã vamos à piscina às dez');
+    $hits = Memory::search($u, 'piscina', 5);
+    T::eq(1, count($hits), 'transcript is indexed');
+    T::eq('[voice note] amanhã vamos à piscina às dez', $hits[0]['body']);
+    $cid = $hits[0]['conversation_id'];
+    $all = \ChatMind\Chat\Conversations::allMessages($cid);
+    $d = \ChatMind\Chat\Drafter::prepare(['me' => 'Vi', 'others' => ['Ze'], 'history' => $all, 'all' => $all, 'incoming' => '']);
+    T::eq('[voice note] amanhã vamos à piscina às dez', $d['answering'], 'drafts answer what the voice note says');
+    T::ok(str_contains(json_encode($d['prompt'], JSON_UNESCAPED_UNICODE), 'piscina'), 'prompt includes the transcript');
+    T::eq([], \ChatMind\Chat\Examples::pairs($all, 'Ze'), 'spoken words are not used as typed style');
+    Memory::rebuild();
+    T::eq(1, count(Memory::search($u, 'piscina', 5)), 'rebuild keeps transcripts');
+});

@@ -48,7 +48,11 @@ final class Media
              WHERE external_id = ? AND conversation_id = (SELECT id FROM conversations WHERE user_id = ? AND source = ? AND external_id = ?)'
         );
         $stmt->execute([$rel, mb_substr($mime, 0, 100), $size, $name !== null ? mb_substr($name, 0, 255) : null, $msgExt, $userId, $source, $chatExt]);
-        return $stmt->rowCount() > 0;
+        $ok = $stmt->rowCount() > 0;
+        if ($ok && str_starts_with($mime, 'audio/')) {
+            Transcriber::schedule($userId);
+        }
+        return $ok;
     }
 
     public static function setAvatar(int $userId, string $source, string $chatExt, string $rel): bool
