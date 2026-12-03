@@ -130,6 +130,24 @@ final class Client
         return $ids;
     }
 
+    /**
+     * Embeddings for a batch of texts (OpenAI-compatible /embeddings), in input order.
+     *
+     * @param list<string> $inputs
+     * @return list<list<float>>
+     */
+    public function embed(array $inputs): array
+    {
+        $data = json_decode($this->request('/embeddings', ['model' => $this->model, 'input' => array_values($inputs)]), true);
+        $rows = (array) ($data['data'] ?? []);
+        usort($rows, static fn ($a, $b) => ($a['index'] ?? 0) <=> ($b['index'] ?? 0));
+        $out = array_map(static fn ($r) => array_map('floatval', (array) ($r['embedding'] ?? [])), $rows);
+        if (count($out) !== count($inputs)) {
+            throw new RuntimeException('llm_bad_embeddings');
+        }
+        return $out;
+    }
+
     private function payload(array $messages, array $options, bool $stream): array
     {
         return [

@@ -128,9 +128,9 @@ test('Database: an existing 2.0.0 database is upgraded in place', function () {
         T::ok(in_array('media_path', $cols, true), 'messages.media_path added');
         T::ok((bool) $pdo->query("SELECT 1 FROM sqlite_master WHERE name = 'connections'")->fetchColumn(), 'connections table created');
         T::eq('Old', $pdo->query('SELECT name FROM users')->fetchColumn(), 'existing data kept');
-        T::eq('11', $pdo->query("SELECT meta_value FROM cm_meta WHERE meta_key = 'schema_version'")->fetchColumn());
+        T::eq('12', $pdo->query("SELECT meta_value FROM cm_meta WHERE meta_key = 'schema_version'")->fetchColumn());
         Database::use($pdo); // running again is a no-op
-        T::eq('11', $pdo->query("SELECT meta_value FROM cm_meta WHERE meta_key = 'schema_version'")->fetchColumn());
+        T::eq('12', $pdo->query("SELECT meta_value FROM cm_meta WHERE meta_key = 'schema_version'")->fetchColumn());
     } finally {
         Database::use($previous);
     }
