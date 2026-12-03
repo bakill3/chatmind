@@ -43,6 +43,15 @@ use ChatMind\I18n;
           'lo' => round($shadow['rate']['lo'] * 100),
           'hi' => round($shadow['rate']['hi'] * 100),
       ])) ?></p>
+      <?php if (($shadow['intent_miss'] ?? 0) > 0 && ($shadow['same'] ?? 0) > 0): ?>
+        <p class="small"><?= e(t('shadow.intent', [
+            'miss' => $shadow['intent_miss'],
+            'same' => $shadow['same'],
+            'rate' => round($shadow['style_rate']['mean'] * 100),
+            'lo' => round($shadow['style_rate']['lo'] * 100),
+            'hi' => round($shadow['style_rate']['hi'] * 100),
+        ])) ?></p>
+      <?php endif; ?>
       <p class="small muted"><?= icon('info') ?> <?= e(t('shadow.stats_note')) ?></p>
     <?php elseif (($shadow['drafts'] ?? 0) > 0): ?>
       <p class="small muted"><?= e(t('shadow.waiting', ['n' => $shadow['drafts']])) ?></p>

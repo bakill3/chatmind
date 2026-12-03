@@ -285,6 +285,7 @@ return [
     'shadow.toggle' => 'Escrever rascunhos em silêncio quando chegam mensagens',
     'shadow.hint' => 'O ChatMind escreve uma resposta em segundo plano e compara-a com o que realmente envias do telemóvel. Nada é enviado. As comparações ensinam-lhe a tua voz.',
     'shadow.stats' => 'Últimos 30 dias: :paired rascunhos comparados com a tua resposta real. O modelo de voz achou o rascunho pelo menos tão "tu" como a tua resposta em :rate% dos casos (intervalo 95% :lo–:hi%).',
+    'shadow.intent' => 'Em :miss deles o rascunho dizia outra coisa, uma decisão diferente e não um erro de estilo. Nos :same em que queria dizer o mesmo, o rascunho foi pelo menos tão "tu" em :rate% dos casos (intervalo 95% :lo–:hi%).',
     'shadow.stats_note' => 'Um sinal aproximado, do mesmo tipo de modelo que escolhe os rascunhos. Para um teste honesto, usa o teste cego no laboratório.',
     'shadow.waiting' => ':n rascunhos silenciosos até agora. Os números aparecem quando as tuas respostas sincronizarem.',
     'ai_policy.label' => 'Permissões de IA',

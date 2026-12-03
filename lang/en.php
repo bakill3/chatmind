@@ -299,6 +299,7 @@ return [
     'shadow.toggle' => 'Draft silently when new messages arrive',
     'shadow.hint' => 'ChatMind writes a reply in the background and compares it with what you actually send from your phone. Nothing is ever sent. The comparisons teach it your voice.',
     'shadow.stats' => 'Last 30 days: :paired drafts compared with your real reply. The voice model rated the draft at least as "you" as your own reply :rate% of the time (95% range :lo–:hi%).',
+    'shadow.intent' => 'In :miss of them the draft said something different from what you sent, a different decision rather than a style miss. In the :same where it meant the same, the draft scored at least as "you" :rate% of the time (95% range :lo–:hi%).',
     'shadow.stats_note' => 'A rough live signal from the same kind of model that ranks drafts. For an honest test, use the blind test in the lab.',
     'shadow.waiting' => ':n silent drafts so far. Numbers appear once your real replies sync.',
     'ai_policy.label' => 'AI permissions',
