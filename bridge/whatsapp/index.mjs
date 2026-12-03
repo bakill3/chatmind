@@ -514,6 +514,37 @@ async function tick() {
   }
 }
 
+// One bridge per install. Two bridges run two sessions per user, and the one stuck on a
+// QR code wipes the session files the connected one is using. A bridge left running by a
+// hard-killed server (Windows does not stop child processes) is replaced by the new one.
+const PID_FILE = path.join(ROOT, 'storage', 'whatsapp', '.bridge.pid');
+fs.mkdirSync(path.dirname(PID_FILE), { recursive: true });
+try {
+  const old = Number(fs.readFileSync(PID_FILE, 'utf8'));
+  // Only a file touched in the last 15s belongs to a live bridge (it heartbeats every 5s),
+  // so a stale pid that Windows reused for another program is never killed.
+  const fresh = Date.now() - fs.statSync(PID_FILE).mtimeMs < 15000;
+  if (old && old !== process.pid && fresh) {
+    process.kill(old, 0); // throws if it is not running
+    log(`replacing the bridge already running (pid ${old})`);
+    process.kill(old);
+    for (let i = 0; i < 50; i++) {
+      try { process.kill(old, 0); } catch { break; }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+} catch { /* no previous bridge */ }
+fs.writeFileSync(PID_FILE, String(process.pid));
+const releasePid = () => { try { if (fs.readFileSync(PID_FILE, 'utf8') === String(process.pid)) fs.unlinkSync(PID_FILE); } catch {} };
+process.on('exit', releasePid);
+// A newer bridge took over: stop polling so two never run at once.
+setInterval(() => {
+  try {
+    if (fs.readFileSync(PID_FILE, 'utf8') !== String(process.pid)) { log('another bridge took over, exiting'); process.exit(0); }
+    const now = new Date();
+    fs.utimesSync(PID_FILE, now, now); // heartbeat
+  } catch {}
+}, 5000).unref();
 log(`bridge started, ChatMind at ${BASE}`);
 tick();
 setInterval(tick, POLL_MS);
