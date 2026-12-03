@@ -290,6 +290,7 @@ switch ($cmd) {
             $out('    echoes the message       ' . $pct($s['echo']) . '%');
             $out('    unsupported specifics    ' . $pct($s['unsupported']) . '%');
             $out('    AI-tell phrases          ' . $pct($s['ai_tells']) . '%');
+            $out('    other-dialect slips      ' . $pct($s['dialect']) . '%   (words the user never writes, e.g. Brazilian forms)');
             $out('    median latency           ' . round($s['latency_ms']) . ' ms');
             $out();
         }

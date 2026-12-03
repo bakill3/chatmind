@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace ChatMind\Lab;
 
 use ChatMind\Chat\Analyzer;
+use ChatMind\Chat\Dialect;
 use ChatMind\Chat\Drafter;
 use ChatMind\Chat\Examples;
 use ChatMind\Chat\Profile;
@@ -25,7 +26,7 @@ use ChatMind\Llm\Client;
  */
 final class Runner
 {
-    public const VARIANTS = ['naive', 'full', 'no-retrieval', 'no-habits', 'no-polish', 'no-retry', 'v2', 'v2-rerank', 'v2-rerank-no-crosschat', 'v3', 'v3-rerank'];
+    public const VARIANTS = ['naive', 'full', 'no-retrieval', 'no-habits', 'no-polish', 'no-retry', 'v2', 'v2-rerank', 'v2-rerank-no-crosschat', 'v3', 'v3-rerank', 'v4-rerank'];
 
     /** Words and phrases chat models overuse; flagged only if the user rarely writes them. */
     private const AI_TELLS = [
@@ -49,12 +50,19 @@ final class Runner
         // ranked by a separate character-level scorer; "-no-X" switches a stage off.
         // v3 = v2 + a reply-shape target (lines and length of the user's answers to similar
         // messages). Older variants keep that stage off so their numbers stay comparable.
-        $v3 = str_starts_with($variant, 'v3');
+        // v4 = v3 + candidates in a dialect the user does not write (Brazilian slips for a
+        // European Portuguese speaker) ranked last.
+        $v4 = str_starts_with($variant, 'v4');
+        $v3 = $v4 || str_starts_with($variant, 'v3');
         $v2 = $v3 || str_starts_with($variant, 'v2');
         $ablate = $v2 ? (preg_match('/-no-([a-z]+)$/', $variant, $mm) ? [$mm[1]] : []) : (str_starts_with($variant, 'no-') ? [substr($variant, 3)] : []);
         if (!$v3) {
             $ablate[] = 'shape';
         }
+        if (!$v4) {
+            $ablate[] = 'dialect';
+        }
+        $dialect = Dialect::rates($data['train']['mine']);
         $rerank = str_contains($variant, 'rerank') ? self::reranker($data) : null;
         $pools = $v2 ? self::pools($chats, $data['cutoff']) : [];
         $seed = (int) ($opt['seed'] ?? 7);
@@ -104,6 +112,7 @@ final class Runner
                             'global_fp' => $globalFp,
                             'ablate' => $ablate,
                             'pool' => $v2 ? self::poolExcept($pools, (int) $c['conv']) : [],
+                            'dialect' => $dialect,
                         ]);
                         $out = $rerank
                             ? Drafter::best($client, $d, 0.8, $nCands, static fn (string $t) => $rerank->prob($t), ['seed' => $seed])
@@ -116,7 +125,7 @@ final class Runner
                     $draft = '';
                 }
                 $context = array_slice(array_values(array_filter($before, static fn ($m) => $m['kind'] === 'text')), -6);
-                $m = self::metrics($judge, $draft, $c['real'], $c['them'], $intent, $context, $mineRate);
+                $m = self::metrics($judge, $draft, $c['real'], $c['them'], $intent, $context, $mineRate) + ['dialect' => Dialect::foreign($draft, $dialect) ? 1 : 0];
                 $m += ['latency_ms' => (int) round(1000 * (microtime(true) - $t0)), 'attempts' => $attempts];
                 $m['p_draft_w'] = $draft === '' ? 0.0 : round($judgeW->prob($draft), 4);
                 $m['p_real_w'] = round($judgeW->prob($c['real']), 4);
@@ -247,6 +256,7 @@ final class Runner
                 'echo' => Stats::mean($col('echo')),
                 'unsupported' => Stats::mean($col('unsupported')),
                 'ai_tells' => Stats::mean($col('ai_tells')),
+                'dialect' => Stats::mean(array_map(static fn ($r) => (float) ($r['m']['dialect'] ?? 0), $rs)),
                 'latency_ms' => Stats::median($col('latency_ms')),
             ];
             if (isset($rs[0]['m']['p_draft_w'])) {
