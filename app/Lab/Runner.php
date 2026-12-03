@@ -61,6 +61,7 @@ final class Runner
         }
         if (!$v4) {
             $ablate[] = 'dialect';
+            $ablate[] = 'grounding';
         }
         $dialect = Dialect::rates($data['train']['mine']);
         $rerank = str_contains($variant, 'rerank') ? self::reranker($data) : null;
@@ -214,9 +215,7 @@ final class Runner
     public static function metrics(Judge $judge, string $draft, string $real, string $them, string $intent, array $context, array $mineRate): array
     {
         $lines = static fn (string $s) => substr_count(trim($s), "\n") + 1;
-        $known = mb_strtolower(implode(' ', array_column($context, 'body')) . ' ' . $them . ' ' . $intent);
-        preg_match_all('/\b\d{1,4}(?:[:h.]\d{2})?\b|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|segunda|terça|quarta|quinta|sexta|sábado|domingo)\b/iu', $draft, $sp);
-        $unsupported = array_values(array_filter($sp[0], static fn ($s) => !str_contains($known, mb_strtolower($s))));
+        $unsupported = Drafter::unsupported($draft, implode(' ', array_column($context, 'body')) . ' ' . $them . ' ' . $intent);
         $lower = mb_strtolower($draft);
         $tells = array_values(array_filter(array_keys($mineRate), static fn ($p) => $mineRate[$p] < 0.002 && str_contains($lower, $p)));
         return [
