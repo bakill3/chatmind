@@ -29,9 +29,16 @@ final class Dataset
     public const THIN = 40;
 
     /** Load a frozen dataset, or build it on first use. */
-    public static function load(int $userId, int $n, int $seed, ?Client $helper, ?callable $log = null): array
+    /**
+     * $split "dev": replies between the 85th and 95th time percentile, used while developing.
+     * $split "final": the newest 5%, sealed: only for a final comparison, and every use is
+     * written to a ledger (see finalUses) so repeated peeking shows up in reports.
+     * The judge always trains on messages before the 85th percentile only.
+     */
+    public static function load(int $userId, int $n, int $seed, ?Client $helper, ?callable $log = null, string $split = 'dev'): array
     {
-        $file = self::dir() . "/dataset-u{$userId}-n{$n}-s{$seed}.json";
+        $tag = $split === 'final' ? '-final' : '';
+        $file = self::dir() . "/dataset-u{$userId}-n{$n}-s{$seed}{$tag}.json";
         if (is_file($file)) {
             return json_decode((string) file_get_contents($file), true);
         }
@@ -51,6 +58,7 @@ final class Dataset
         $times = array_column($turns, 'at');
         sort($times);
         $cutoff = $times[(int) floor(0.85 * (count($times) - 1))];
+        $sealed = $times[(int) floor(0.95 * (count($times) - 1))];
 
         // Stratify and cap per chat.
         $before = [];
@@ -59,7 +67,8 @@ final class Dataset
         }
         $pool = ['thin' => [], 'rich' => []];
         foreach ($turns as $t) {
-            if ($t['at'] >= $cutoff) {
+            $inSplit = $split === 'final' ? $t['at'] >= $sealed : ($t['at'] >= $cutoff && $t['at'] < $sealed);
+            if ($inSplit) {
                 $t['stratum'] = $before[$t['conv']] < self::THIN ? 'thin' : 'rich';
                 $pool[$t['stratum']][] = $t;
             }
@@ -107,7 +116,8 @@ final class Dataset
         $others = self::sample($others, 6000, $seed + 1);
 
         $data = [
-            'name' => "u{$userId}-n{$n}-s{$seed}",
+            'name' => "u{$userId}-n{$n}-s{$seed}{$tag}",
+            'split' => $split,
             'user_id' => $userId,
             'created_at' => Database::now(),
             'cutoff' => $cutoff,
@@ -243,6 +253,17 @@ final class Dataset
         $x = $w($a);
         $y = $w($b);
         return ($x && $y) ? count(array_intersect($x, $y)) / count(array_unique(array_merge($x, $y))) : 0.0;
+    }
+
+    /** Record a use of the sealed final split; returns how many times it has been used. */
+    public static function useFinal(string $name, string $variant, string $model): int
+    {
+        $f = self::dir() . '/final-ledger.json';
+        $ledger = is_file($f) ? (json_decode((string) file_get_contents($f), true) ?: []) : [];
+        $ledger[] = ['dataset' => $name, 'variant' => $variant, 'model' => $model, 'at' => Database::now()];
+        @mkdir(self::dir(), 0700, true);
+        file_put_contents($f, json_encode($ledger, JSON_PRETTY_PRINT));
+        return count(array_filter($ledger, static fn ($e) => $e['dataset'] === $name));
     }
 
     public static function dir(): string

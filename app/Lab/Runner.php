@@ -39,6 +39,10 @@ final class Runner
         $log ??= static fn () => null;
         $chats = Dataset::chats($userId);
         $judge = self::judge($data);
+        // Second judge on word features only: shares no character n-grams with the reranker,
+        // so a gain that only fools character statistics shows up as a gap between the two.
+        $judgeW = self::judge($data, ['w']);
+        $nCands = max(2, (int) ($opt['cands'] ?? 4));
         $globalFp = Profile::measure($userId, $data['cutoff'])['fingerprint'];
         $tracks = $opt['tracks'] ?? ['open', 'intent'];
         // v2 = cross-chat style examples + copy stripping; "-rerank" adds 4 candidates
@@ -82,6 +86,7 @@ final class Runner
                 $log("{$variant} {$track} {$i}/" . count($data['cases']));
                 $t0 = microtime(true);
                 $attempts = 1;
+                $cands = [];
                 try {
                     if ($variant === 'naive') {
                         $prompt = Dataset::naivePrompt($before, $me);
@@ -101,10 +106,11 @@ final class Runner
                             'pool' => $v2 ? self::poolExcept($pools, (int) $c['conv']) : [],
                         ]);
                         $out = $rerank
-                            ? Drafter::best($client, $d, 0.8, 4, static fn (string $t) => $rerank->prob($t), ['seed' => $seed])
+                            ? Drafter::best($client, $d, 0.8, $nCands, static fn (string $t) => $rerank->prob($t), ['seed' => $seed])
                             : Drafter::write($client, $d, 0.8, null, null, ['seed' => $seed]);
                         $draft = $out['reply'];
                         $attempts = $out['attempts'];
+                        $cands = $out['candidates'] ?? [];
                     }
                 } catch (\RuntimeException $e) {
                     $draft = '';
@@ -112,6 +118,12 @@ final class Runner
                 $context = array_slice(array_values(array_filter($before, static fn ($m) => $m['kind'] === 'text')), -6);
                 $m = self::metrics($judge, $draft, $c['real'], $c['them'], $intent, $context, $mineRate);
                 $m += ['latency_ms' => (int) round(1000 * (microtime(true) - $t0)), 'attempts' => $attempts];
+                $m['p_draft_w'] = $draft === '' ? 0.0 : round($judgeW->prob($draft), 4);
+                $m['p_real_w'] = round($judgeW->prob($c['real']), 4);
+                // Every candidate with its ranker score and both judges' view, in generation
+                // order: best-of-k for any k <= n, and pools across models, can be simulated offline.
+                $m['cands'] = array_map(static fn ($x) => ['i' => $x['i'] ?? 0, 'r' => $x['reply'], 's' => round((float) $x['score'], 4),
+                    'j' => round($judge->prob($x['reply']), 4), 'w' => round($judgeW->prob($x['reply']), 4)], $cands);
                 $insert->execute([
                     $runId, $c['conv'], $c['message_id'], $track, $c['stratum'], $c['them'], $c['real'], $draft,
                     json_encode(array_map(static fn ($x) => ['sender' => $x['sender'], 'mine' => $x['sender'] === $me, 'body' => $x['body']], $context), JSON_UNESCAPED_UNICODE),
@@ -169,7 +181,7 @@ final class Runner
     }
 
     /** Train the authorship judge on pre-cutoff data only. */
-    public static function judge(array $data): Judge
+    public static function judge(array $data, array $groups = ['c', 'w', 's']): Judge
     {
         $mine = $data['train']['mine'];
         $others = $data['train']['others'];
@@ -186,7 +198,7 @@ final class Runner
         foreach ($naive as $t) {
             $samples[] = [$t, 0, 0.4 * $nm / count($naive)];
         }
-        return Judge::train($samples, 11);
+        return Judge::train($samples, $groups === ['c', 'w', 's'] ? 11 : 13, $groups);
     }
 
     /** Per-case metrics. Higher p_draft is better, everything else is an error rate. */
@@ -237,6 +249,9 @@ final class Runner
                 'ai_tells' => Stats::mean($col('ai_tells')),
                 'latency_ms' => Stats::median($col('latency_ms')),
             ];
+            if (isset($rs[0]['m']['p_draft_w'])) {
+                $s['auc_w'] = Stats::pairedAuc($col('p_real_w'), $col('p_draft_w'));
+            }
             foreach (['thin', 'rich'] as $st) {
                 $sub = array_values(array_filter($rs, static fn ($r) => $r['stratum'] === $st));
                 if (count($sub) >= 5) {
@@ -295,6 +310,69 @@ final class Runner
     }
 
     /** @return list<array> cases of a run with decoded metrics */
+    /**
+     * Offline best-of-k from stored candidates (no new generation): for k = 1..n, pick
+     * among the first k candidates by ranker score and report both judges' AUC. With
+     * several runs (one per model) on the same dataset, also pools their candidates.
+     *
+     * @param list<int> $runIds
+     */
+    public static function bestOfK(array $runIds, string $track = 'open'): array
+    {
+        $byCase = [];
+        $real = [];
+        foreach ($runIds as $rid) {
+            foreach (self::cases($rid) as $r) {
+                if ($r['track'] !== $track || empty($r['m']['cands'])) {
+                    continue;
+                }
+                $key = $r['message_id'];
+                $real[$key] = [(float) $r['m']['p_real'], (float) ($r['m']['p_real_w'] ?? 0)];
+                $cs = $r['m']['cands'];
+                usort($cs, static fn ($a, $b) => ($a['i'] ?? 0) <=> ($b['i'] ?? 0));
+                $byCase[$key][$rid] = $cs;
+            }
+        }
+        // Only cases every run has, so the comparison is paired.
+        $byCase = array_filter($byCase, static fn ($v) => count($v) === count($runIds));
+        $pick = static function (array $pool): array {
+            usort($pool, static fn ($a, $b) => $b['s'] <=> $a['s']);
+            return $pool[0];
+        };
+        $out = ['cases' => count($byCase)];
+        $maxK = min(array_map(static fn ($v) => min(array_map('count', $v)), $byCase ?: [[[]]]));
+        foreach ($runIds as $rid) {
+            for ($k = 1; $k <= $maxK; $k++) {
+                $pr = $pd = $prw = $pdw = [];
+                foreach ($byCase as $key => $runs) {
+                    $c = $pick(array_slice($runs[$rid], 0, $k));
+                    [$pr[], $prw[]] = $real[$key];
+                    $pd[] = $c['j'];
+                    $pdw[] = $c['w'];
+                }
+                $out['runs'][$rid][$k] = ['auc' => Stats::pairedAuc($pr, $pd)['mean'], 'auc_w' => Stats::pairedAuc($prw, $pdw)['mean']];
+            }
+        }
+        if (count($runIds) > 1) {
+            // Pool: the first k candidates of every model together, ranked by the same scorer.
+            for ($k = 1; $k <= $maxK; $k++) {
+                $pr = $pd = $prw = $pdw = [];
+                foreach ($byCase as $key => $runs) {
+                    $pool = [];
+                    foreach ($runs as $cs) {
+                        array_push($pool, ...array_slice($cs, 0, $k));
+                    }
+                    $c = $pick($pool);
+                    [$pr[], $prw[]] = $real[$key];
+                    $pd[] = $c['j'];
+                    $pdw[] = $c['w'];
+                }
+                $out['pool'][$k] = ['auc' => Stats::pairedAuc($pr, $pd)['mean'], 'auc_w' => Stats::pairedAuc($prw, $pdw)['mean'], 'total' => $k * count($runIds)];
+            }
+        }
+        return $out;
+    }
+
     public static function cases(int $runId): array
     {
         $stmt = Database::pdo()->prepare('SELECT * FROM eval_cases WHERE run_id = ? ORDER BY id');

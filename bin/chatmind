@@ -229,8 +229,19 @@ switch ($cmd) {
         $progress = static function (string $m): void {
             fwrite(STDOUT, "\r  " . str_pad($m, 60));
         };
-        $data = Dataset::load($userId, (int) ($opt['n'] ?? 120), $seed, new Client($opt['helper'] ?? null), $progress);
-        $r = Runner::run($userId, $data, $variant, $client, ['seed' => $seed, 'tracks' => explode(',', $opt['tracks'] ?? 'open,intent')], $progress);
+        $split = ($opt['split'] ?? 'dev') === 'final' ? 'final' : 'dev';
+        if ($split === 'final' && !in_array('--use-sealed', $argv, true)) {
+            fwrite(STDERR, "  The final split is sealed: use it only to confirm a decision already made on dev.\n  Add --use-sealed to proceed (each use is recorded in storage/lab/final-ledger.json).\n");
+            exit(1);
+        }
+        // The helper (intent summaries, naive negatives) is pinned to the default model, so the
+        // frozen dataset is identical whichever model generates the drafts.
+        $data = Dataset::load($userId, (int) ($opt['n'] ?? 120), $seed, new Client($opt['helper'] ?? null), $progress, $split);
+        if ($split === 'final') {
+            $uses = Dataset::useFinal($data['name'], $variant, $client->model());
+            fwrite(STDOUT, "  Sealed final split, use #{$uses}" . ($uses > 3 ? ' (used often: treat differences with suspicion)' : '') . "\n");
+        }
+        $r = Runner::run($userId, $data, $variant, $client, ['seed' => $seed, 'cands' => (int) ($opt['cands'] ?? 4), 'tracks' => explode(',', $opt['tracks'] ?? 'open,intent')], $progress);
         fwrite(STDOUT, "\r" . str_repeat(' ', 64) . "\r");
         $out();
         $out("  Run #{$r['run_id']}: {$variant} on {$client->model()}, dataset {$data['name']} (cutoff {$data['cutoff']})");
@@ -243,6 +254,9 @@ switch ($cmd) {
             $s = $r[$t];
             $out("  [{$t}] n={$s['n']}");
             $out('    judge AUC real vs draft  ' . $num($s['auc']) . '   lower is better, 0.5 = indistinguishable');
+            if (isset($s['auc_w'])) {
+                $out('    word-only judge AUC      ' . $num($s['auc_w']) . '   independent of the ranker, no character features');
+            }
             foreach (['thin', 'rich'] as $st) {
                 if (isset($s['auc_' . $st])) {
                     $out("      {$st} chats              " . $num($s['auc_' . $st]));
@@ -303,6 +317,26 @@ switch ($cmd) {
         }
         $f = ChatMind\Support\Backup::snapshot('manual');
         fwrite(STDOUT, $f ? "  Saved {$f}\n" : "  Backups need the SQLite driver.\n");
+        break;
+
+    case 'bestof':
+        // php bin/chatmind bestof RUN [RUN...] [--track=open]: best-of-k curve and multi-model pool, offline.
+        $ids = array_map('intval', array_filter(array_slice($argv, 2), 'ctype_digit'));
+        $track = preg_grep('/^--track=/', $argv) ? substr((string) current(preg_grep('/^--track=/', $argv)), 8) : 'open';
+        $r = Runner::bestOfK($ids, $track);
+        fwrite(STDOUT, "  {$r['cases']} paired cases, track {$track}. AUC by number of candidates (lower is better):\n");
+        foreach ($r['runs'] ?? [] as $rid => $ks) {
+            $model = Database::pdo()->query('SELECT model FROM eval_runs WHERE id = ' . (int) $rid)->fetchColumn();
+            fwrite(STDOUT, sprintf("  #%d %-18s", $rid, $model));
+            foreach ($ks as $k => $v) {
+                fwrite(STDOUT, sprintf("  k=%d %.3f/%.3f", $k, $v['auc'], $v['auc_w']));
+            }
+            fwrite(STDOUT, "\n");
+        }
+        foreach ($r['pool'] ?? [] as $k => $v) {
+            fwrite(STDOUT, sprintf("  pool, %d per model (%d total): %.3f/%.3f\n", $k, $v['total'], $v['auc'], $v['auc_w']));
+        }
+        fwrite(STDOUT, "  (first number: main judge, second: word-only judge)\n");
         break;
 
     case 'mcp':

@@ -225,7 +225,7 @@ final class Drafter
             if ($w['reason'] !== null && $n > 1) {
                 continue; // a draft that still failed its checks is never chosen
             }
-            $cands[] = ['reply' => $w['reply'], 'score' => $score ? (float) $score($w['reply']) : 0.0] + $w;
+            $cands[] = ['reply' => $w['reply'], 'score' => $score ? (float) $score($w['reply']) : 0.0, 'i' => $i] + $w;
         }
         if (!$cands) {
             return $first + ['candidates' => []];
@@ -233,7 +233,7 @@ final class Drafter
         usort($cands, static fn ($a, $b) => $b['score'] <=> $a['score']);
         $top = $cands[0];
         return ['reply' => $top['reply'], 'attempts' => $top['attempts'], 'reason' => $top['reason'],
-            'candidates' => array_map(static fn ($c) => ['reply' => $c['reply'], 'score' => $c['score']], $cands)];
+            'candidates' => array_map(static fn ($c) => ['reply' => $c['reply'], 'score' => $c['score'], 'i' => $c['i']], $cands)];
     }
 
     /**
