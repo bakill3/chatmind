@@ -118,3 +118,24 @@ test('Semantic search: finds a message by meaning, keeps exclusions, survives a 
     \ChatMind\Chat\Conversations::delete($u, $eva);
     T::eq(0, (int) Database::pdo()->query("SELECT COUNT(*) FROM message_vectors v LEFT JOIN messages m ON m.id = v.message_id WHERE m.id IS NULL")->fetchColumn(), 'deleted messages take their vectors along');
 });
+
+test('Time Machine: one day across chats, cited summary, on this day, exclusions respected', function () {
+    Config::set('LLM_BASE_URL', fake_llm());
+    $u = sync_user('Tm');
+    $day = strtotime('2025-06-14 12:00:00');
+    Sync::ingest($u, 'Tm', 'whatsapp', [
+        ['external_id' => 't1@s.whatsapp.net', 'title' => 'Rita', 'messages' => [wa_msg('t1', $day, 'jantar sábado às 8?'), wa_msg('t2', $day + 60, 'bora', true), wa_msg('t3', $day + 86400 * 2, 'outro dia')]],
+        ['external_id' => 't2@s.whatsapp.net', 'title' => 'Segredo', 'messages' => [wa_msg('t4', $day + 30, 'coisa privada')]],
+        ['external_id' => 't3@s.whatsapp.net', 'title' => 'Velho', 'messages' => [wa_msg('t5', strtotime('2023-06-14 09:00:00'), 'há dois anos')]],
+    ]);
+    $chats = \ChatMind\Chat\TimeMachine::day($u, '2025-06-14');
+    T::eq(['Rita', 'Segredo'], array_column($chats, 'title'), 'busiest chat first, other days left out');
+    T::eq(2, $chats[0]['count']);
+    Database::pdo()->exec("UPDATE conversations SET ai_policy = 'exclude' WHERE user_id = {$u} AND title = 'Segredo'");
+    T::eq(['Rita'], array_column(\ChatMind\Chat\TimeMachine::day($u, '2025-06-14', true), 'title'), 'excluded chats never reach the model');
+    $s = \ChatMind\Chat\TimeMachine::summary(new Client('fake'), $u, '2025-06-14');
+    T::ok($s['found'] && $s['sources'][0]['title'] === 'Rita', 'summary cites the chat it comes from');
+    T::eq([['date' => '2023-06-14', 'messages' => 1, 'chats' => 1]], \ChatMind\Chat\TimeMachine::onThisDay($u, '2025-06-14'), 'earlier years only');
+    T::eq([], \ChatMind\Chat\TimeMachine::day($u, '2025-02-30'), 'invalid dates are refused');
+    T::eq(2, count(\ChatMind\Chat\TimeMachine::month($u, '2025-06')), 'calendar counts days with messages');
+});
