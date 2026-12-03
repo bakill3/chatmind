@@ -212,6 +212,7 @@ Copy `.env.example` to `.env` if you want to change defaults. Environment variab
 | `MEDIA_MAX_MB` | `64` | Larger WhatsApp files are skipped |
 | `EMBED_MODEL` | `embeddinggemma` | Embedding model for semantic search (`ollama pull embeddinggemma`); `off` keeps full-text search only |
 | `VISION_MODEL` | `gemma4:e4b` | Model that describes photos and reads their text (`php bin/chatmind describe`) |
+| `BG_MIN_MEMORY_MB` | `3072` | Background jobs (photo descriptions, transcription, indexing, Shadow drafts) wait while less memory than this is free. Replies you ask for are never held back |
 | `SHADOW_MODEL` | `LLM_MODEL` | Faster model for Shadow Mode's background drafts |
 | `WHISPER_MODEL`, `WHISPER_DEVICE` | `small`, `cpu` | Voice-note transcription (faster-whisper in `storage/py/venv`) |
 
