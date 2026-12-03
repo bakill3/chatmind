@@ -67,6 +67,35 @@ $maxMb = ChatMind\Config::int('UPLOAD_MAX_MB', 30);
     </div>
   </section>
 
+  <?php if (!empty($waiting) || !empty($promises)): ?>
+    <section class="copilot">
+      <?php if (!empty($waiting)): ?>
+        <div class="card copilot-card">
+          <h2 class="section-title"><?= icon('message') ?> <?= e(t('copilot.waiting')) ?></h2>
+          <?php foreach ($waiting as $w): ?>
+            <a class="copilot-item" href="/app/c/<?= $w['conversation_id'] ?>?m=<?= $w['message_id'] ?>">
+              <?= ChatMind\View::partial('avatar', ['name' => $w['title'], 'size' => 'sm', 'url' => ChatMind\Chat\Media::avatarUrl($w['conversation_id'], $w['avatar'])]) ?>
+              <span class="copilot-main"><b><?= e($w['title']) ?></b><span class="muted"><?= e(mb_strimwidth(str_replace("\n", ' ', $w['body']), 0, 90, '…')) ?></span></span>
+              <time class="muted small"><?= e(substr((string) $w['sent_at'], 5, 11)) ?></time>
+            </a>
+          <?php endforeach; ?>
+        </div>
+      <?php endif; ?>
+      <?php if (!empty($promises)): ?>
+        <div class="card copilot-card">
+          <h2 class="section-title"><?= icon('check') ?> <?= e(t('copilot.promises')) ?></h2>
+          <?php foreach ($promises as $p): ?>
+            <a class="copilot-item" href="/app/c/<?= $p['conversation_id'] ?>?m=<?= $p['message_id'] ?>">
+              <span class="copilot-main"><b><?= e($p['title']) ?></b><span class="muted">“<?= e(mb_strimwidth(str_replace("\n", ' ', $p['body']), 0, 90, '…')) ?>”</span></span>
+              <time class="muted small"><?= e(substr((string) $p['sent_at'], 5, 11)) ?></time>
+            </a>
+          <?php endforeach; ?>
+          <p class="small muted"><?= e(t('copilot.promises_note')) ?></p>
+        </div>
+      <?php endif; ?>
+    </section>
+  <?php endif; ?>
+
   <section data-recent <?= $conversations ? '' : 'hidden' ?>>
     <h2 class="section-title"><?= e(t('dash.recent')) ?></h2>
     <div class="conv-grid" data-conv-grid>

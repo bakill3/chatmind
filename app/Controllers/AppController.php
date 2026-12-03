@@ -25,6 +25,8 @@ final class AppController
             'user' => $user,
             'conversations' => $conversations,
             'totals' => Conversations::totals($user['id']),
+            'waiting' => \ChatMind\Chat\Copilot::waiting($user['id']),
+            'promises' => \ChatMind\Chat\Copilot::promises($user['id']),
             'flash' => self::pullFlash(),
             'active' => null,
         ]));

@@ -945,3 +945,12 @@ video.msg-media { margin: -3px -8px 5px; }
 .memory-src:hover, .memory-src:target { outline: 1px solid var(--accent); }
 .memory-src-head { color: var(--muted); font-size: 12px; }
 .memory-line { overflow-wrap: anywhere; }
+
+/* Copilot: waiting on you, promises */
+.copilot { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-bottom: 22px; }
+.copilot-card { display: grid; gap: 2px; align-content: start; }
+.copilot-card .section-title { margin: 0 0 6px; display: flex; align-items: center; gap: 8px; }
+.copilot-item { display: flex; align-items: center; gap: 10px; padding: 8px; margin: 0 -8px; border-radius: 10px; color: inherit; text-decoration: none; }
+.copilot-item:hover { background: var(--surface-2); }
+.copilot-main { display: grid; min-width: 0; flex: 1; }
+.copilot-main .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
