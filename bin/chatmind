@@ -153,6 +153,13 @@ switch ($cmd) {
                         }
                         return $r;
                     })((int) $job['user_id']),
+                    'media.describe' => (static function (int $uid): array {
+                        $r = ChatMind\Chat\Describer::run(ChatMind\Chat\Describer::pending($uid));
+                        if (ChatMind\Chat\Describer::pending($uid, 1)) {
+                            ChatMind\Jobs\Queue::push($uid, 'media.describe', [], 10);
+                        }
+                        return $r;
+                    })((int) $job['user_id']),
                     default => throw new RuntimeException('unknown job kind ' . $job['kind']),
                 };
                 ChatMind\Jobs\Queue::done((int) $job['id']);
@@ -367,6 +374,23 @@ switch ($cmd) {
             }
         }
         fwrite(STDOUT, "  done: {$total[0]} voice notes transcribed, {$total[1]} unreadable\n");
+        break;
+
+    case 'describe':
+        // Backfill: describe every photo not done yet with the vision model (php bin/chatmind describe --user=ID [--limit=N]).
+        Database::pdo();
+        $uid = (int) (preg_grep('/^--user=/', $argv) ? substr((string) current(preg_grep('/^--user=/', $argv)), 7) : Database::pdo()->query('SELECT MIN(id) FROM users')->fetchColumn());
+        $left = (int) (preg_grep('/^--limit=/', $argv) ? substr((string) current(preg_grep('/^--limit=/', $argv)), 8) : PHP_INT_MAX);
+        $total = [0, 0];
+        while ($left > 0 && ($rows = ChatMind\Chat\Describer::pending($uid, min($left, ChatMind\Chat\Describer::BATCH)))) {
+            $t0 = microtime(true);
+            [$ok, $bad] = ChatMind\Chat\Describer::run($rows);
+            $total[0] += $ok;
+            $total[1] += $bad;
+            $left -= count($rows);
+            fwrite(STDOUT, sprintf("  %d described, %d unreadable (%.1fs)\n", $ok, $bad, microtime(true) - $t0));
+        }
+        fwrite(STDOUT, "  done: {$total[0]} photos described, {$total[1]} unreadable\n");
         break;
 
     case 'export-dataset':

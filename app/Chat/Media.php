@@ -51,6 +51,8 @@ final class Media
         $ok = $stmt->rowCount() > 0;
         if ($ok && str_starts_with($mime, 'audio/')) {
             Transcriber::schedule($userId);
+        } elseif ($ok && in_array($mime, Describer::MIMES, true)) {
+            Describer::schedule($userId);
         }
         return $ok;
     }
