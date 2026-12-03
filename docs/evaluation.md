@@ -144,6 +144,17 @@ Offline best-of-k over the stored candidates (95 cases where all four models pro
 
 Going from 3 to 4 candidates is the last clear gain; 5 and 6 add little for about 0.4 s each. The Reply Studio, Shadow Mode and the MCP server now rank 4 (the streamed draft plus three more). A pool of one draft per model reached 0.474 on the main judge and 0.560 on the word judge: no better than four from qwen3.5 alone and it needs every model loaded, so it is not used.
 
+### v4: rank wrong-dialect and invented details last
+
+v4-rerank is v3-rerank plus two ranking rules, with no extra prompt text and no refusals. Candidates using a form the user never writes (e.g. "a gente", "te mando" for a European Portuguese writer) rank last, then candidates with a time, weekday or number nobody mentioned in the chat. The voice score orders the rest. Same dataset, qwen3.5:9b, paired on all 120 cases:
+
+| | Word judge | Main judge | Unsupported specifics | Dialect slips | Echoes | Latency |
+|---|---|---|---|---|---|---|
+| v3-rerank | 0.493 | 0.407 | 2.5% | 2.5% | 0.0% | 2.4 s |
+| v4-rerank | 0.495 | 0.420 | **0.0%** | **0.0%** | 0.0% | 2.6 s |
+
+Paired differences: word judge +0.002 [−0.015, +0.024], main judge +0.013 [−0.000, +0.032]. Removing made-up details and dialect slips cost nothing measurable in how much the drafts sound like the user. The replies did not get more cautious either: only candidates that already existed are reordered. This is what the Reply Studio runs now.
+
 ### Message splitting
 
 How many separate messages a draft is split into matches the real reply about 36% of the time for both models. A guesser drawing line counts from the user's own distribution (55% one message, 24% two, the rest three or more) matches 30%, so the models are only a little better than chance here. qwen3.5's distribution of line counts is the closest of the four (total variation 0.24, gemma4 0.44: it over-splits).
