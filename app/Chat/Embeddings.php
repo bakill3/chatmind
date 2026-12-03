@@ -24,7 +24,7 @@ final class Embeddings
     public const DIM = 256;
     public const BATCH = 64;
     private const MIN_CHARS = 8; // "ok", "ahah": nothing to find by meaning
-    public const MIN_SIM = 0.35;  // below this a "nearest" message is just the least unrelated one
+    public const MIN_SIM = 0.45;  // embeddinggemma on real chats: true matches score 0.48+, unrelated ones up to ~0.42
 
     public static function model(): ?string
     {
