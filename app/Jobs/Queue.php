@@ -32,6 +32,7 @@ final class Queue
             $stmt = $pdo->prepare("SELECT * FROM jobs WHERE status = 'queued' AND run_after <= ?{$in} ORDER BY id LIMIT 1");
             $stmt->execute(array_merge([Database::now()], $kinds ?? []));
             $job = $stmt->fetch();
+            $stmt->closeCursor();
             if (!$job) {
                 return null;
             }
@@ -39,6 +40,7 @@ final class Queue
             $upd->execute([Database::now(), $job['id']]);
             if ($upd->rowCount() === 1) {
                 $job['payload'] = json_decode((string) $job['payload'], true) ?: [];
+                $job['attempts'] = (int) $job['attempts'] + 1; // as stored after the claim
                 return $job;
             }
         }

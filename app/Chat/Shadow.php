@@ -33,12 +33,14 @@ final class Shadow
             $conv = $pdo->prepare('SELECT id, me, ai_policy FROM conversations WHERE id = ? AND user_id = ?');
             $conv->execute([$cid, $userId]);
             $c = $conv->fetch();
+            $conv->closeCursor();
             if (!$c || $c['me'] === null || $c['ai_policy'] === 'exclude') {
                 continue;
             }
             $last = $pdo->prepare("SELECT id, sender, body, kind, sent_at FROM messages WHERE conversation_id = ? ORDER BY COALESCE(sent_at, '') DESC, id DESC LIMIT 1");
             $last->execute([$cid]);
             $m = $last->fetch();
+            $last->closeCursor();
             if (!$m || $m['kind'] !== 'text' || !self::fresh($m['sent_at'])) {
                 continue;
             }
@@ -63,7 +65,12 @@ final class Shadow
         $lastId = (int) $pdo->query('SELECT MAX(id) FROM messages WHERE conversation_id = ' . $cid)->fetchColumn();
         $tail = $pdo->prepare("SELECT sender FROM messages WHERE conversation_id = ? ORDER BY COALESCE(sent_at, '') DESC, id DESC LIMIT 1");
         $tail->execute([$cid]);
-        if ($tail->fetchColumn() === $c['me']) {
+        $lastSender = $tail->fetchColumn();
+        // Release the read snapshot now: the model call below takes seconds, and an open
+        // statement would pin an old WAL snapshot, so the final INSERT fails with
+        // "database is locked" whenever a sync commits in the meantime.
+        $tail->closeCursor();
+        if ($lastSender === $c['me']) {
             return null;
         }
         $c = Conversations::ensureStats($userId, $c);
@@ -83,6 +90,7 @@ final class Shadow
         $s = $pdo->prepare('SELECT s.id, s.trigger_id, s.draft, s.created_at, c.user_id FROM shadow_drafts s JOIN conversations c ON c.id = s.conversation_id WHERE s.conversation_id = ? AND s.matched_at IS NULL ORDER BY s.id DESC LIMIT 1');
         $s->execute([$cid]);
         $row = $s->fetch();
+        $s->closeCursor(); // see draft(): never hold a read snapshot into a later write
         if (!$row || time() - strtotime($row['created_at'] . ' UTC') > self::PAIR_WINDOW) {
             return;
         }

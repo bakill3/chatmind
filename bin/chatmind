@@ -146,7 +146,7 @@ switch ($cmd) {
                 fwrite(STDOUT, sprintf("%s %s #%d ok (%d ms) %s\n", gmdate('H:i:s'), $job['kind'], $job['id'], (microtime(true) - $t0) * 1000, json_encode($result)));
             } catch (Throwable $e) {
                 ChatMind\Jobs\Queue::fail($job, $e->getMessage());
-                fwrite(STDOUT, gmdate('H:i:s') . " {$job['kind']} #{$job['id']} failed: {$e->getMessage()}\n");
+                fwrite(STDOUT, gmdate('H:i:s') . " {$job['kind']} #{$job['id']} failed: {$e->getMessage()} @ " . basename($e->getFile()) . ':' . $e->getLine() . "\n");
             }
         }
 
