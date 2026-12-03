@@ -737,6 +737,34 @@
     else { outText.textContent = outEdit.value; outEdit.hidden = true; outText.hidden = false; }
     btn.lastChild.textContent = ' ' + (editing ? t('done_editing') : t('edit'));
   });
+  // Send through WhatsApp: always behind a dialog showing the exact text and recipient.
+  const sendDialog = $('[data-send-dialog]');
+  const sendBtn = $('[data-send]');
+  if (sendBtn && sendDialog) {
+    sendBtn.addEventListener('click', () => {
+      const reply = currentReply();
+      if (!reply || controller) return;
+      $('[data-send-preview]', sendDialog).textContent = reply;
+      sendDialog.dataset.reply = reply;
+      sendDialog.showModal();
+    });
+    sendDialog.addEventListener('close', async () => {
+      if (sendDialog.returnValue !== 'send') return;
+      const reply = sendDialog.dataset.reply;
+      sendBtn.disabled = true;
+      try {
+        const d = await api(`/api/c/${convId}/send`, { method: 'POST', body: { reply, confirm: true, conversation: Number(convId) } });
+        toast(t('send_queued'));
+        for (let i = 0; i < 30; i++) {
+          await new Promise((r) => setTimeout(r, 1000));
+          const s = await api(`/api/outbox/${d.id}`).catch(() => null);
+          if (s?.status === 'sent') { toast(t('send_sent')); break; }
+          if (s?.status === 'failed') { toast(t('send_failed', { error: s.error || '' }), 'error'); break; }
+        }
+      } catch (e) { toast(e.message, 'error'); } finally { sendBtn.disabled = false; }
+    });
+  }
+
   async function saveReply(status) {
     const reply = currentReply();
     if (!reply || !last || controller) return;

@@ -66,6 +66,8 @@ $r->get('/api/c/{id}/messages', [ConversationController::class, 'messages']);
 $r->post('/api/c/{id}/update', [ConversationController::class, 'update']);
 $r->post('/api/c/{id}/profile', [ConversationController::class, 'profile']);
 $r->post('/api/c/{id}/reply', [ReplyController::class, 'generate']);
+$r->post('/api/c/{id}/send', [ReplyController::class, 'send']);
+$r->get('/api/outbox/{id}', [ReplyController::class, 'sendStatus']);
 $r->post('/api/c/{id}/replies', [ReplyController::class, 'save']);
 $r->post('/api/replies/{id}/delete', [ReplyController::class, 'delete']);
 
@@ -79,6 +81,7 @@ $r->post('/api/bridge/{provider}/state', [ConnectionsController::class, 'state']
 $r->post('/api/bridge/{provider}/messages', [ConnectionsController::class, 'messages']);
 $r->post('/api/bridge/{provider}/media', [ConnectionsController::class, 'media']);
 $r->post('/api/bridge/{provider}/avatar', [ConnectionsController::class, 'avatar']);
+$r->post('/api/bridge/{provider}/sent', [ConnectionsController::class, 'sent']);
 
 // Synced files (owner only) and the live sidebar feed
 $r->get('/media/{id}', [MediaController::class, 'media']);

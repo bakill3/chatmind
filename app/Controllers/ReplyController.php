@@ -5,6 +5,7 @@ namespace ChatMind\Controllers;
 
 use ChatMind\Chat\Conversations;
 use ChatMind\Chat\Drafter;
+use ChatMind\Chat\Outbox;
 use ChatMind\Chat\Personas;
 use ChatMind\Chat\PromptBuilder;
 use ChatMind\Chat\Voice;
@@ -93,6 +94,33 @@ final class ReplyController
     }
 
     /** Approve (learn from) or reject a generated reply. */
+    /**
+     * Send a reply through WhatsApp. The browser shows a confirmation with the exact
+     * text and recipient first; the request must echo `confirm: true` and the chat id.
+     */
+    public static function send(array $p): void
+    {
+        $user = Auth::require();
+        Csrf::verify();
+        $c = ConversationController::load($user['id'], (int) $p['id']);
+        $in = self::input();
+        if (($in['confirm'] ?? false) !== true || (int) ($in['conversation'] ?? 0) !== (int) $c['id']) {
+            Response::json(['ok' => false, 'error' => t('send.confirm_required')], 422);
+        }
+        $r = Outbox::queue($user['id'], $c, (string) ($in['reply'] ?? ''));
+        if (is_string($r)) {
+            Response::json(['ok' => false, 'error' => t($r)], $r === 'send.rate' ? 429 : 422);
+        }
+        Response::json(['ok' => true, 'id' => $r]);
+    }
+
+    public static function sendStatus(array $p): void
+    {
+        $user = Auth::require();
+        $s = Outbox::status($user['id'], (int) $p['id']);
+        $s ? Response::json(['ok' => true] + $s) : Response::json(['ok' => false], 404);
+    }
+
     public static function save(array $p): void
     {
         $user = Auth::require();

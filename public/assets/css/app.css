@@ -954,3 +954,10 @@ video.msg-media { margin: -3px -8px 5px; }
 .copilot-item:hover { background: var(--surface-2); }
 .copilot-main { display: grid; min-width: 0; flex: 1; }
 .copilot-main .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
+
+/* Send confirmation */
+.send-dialog { max-width: 440px; width: calc(100% - 32px); border: 1px solid var(--border); border-radius: 16px; padding: 20px; background: var(--bg); color: inherit; }
+.send-dialog::backdrop { background: rgba(0, 0, 0, .45); }
+.send-dialog h3 { margin: 0 0 4px; }
+.send-preview { margin: 14px 0; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto; }
+.send-actions { display: flex; justify-content: flex-end; gap: 8px; }

@@ -40,6 +40,8 @@ final class ConversationController
             'messages' => $messages,
             'hasOlder' => $messages && Conversations::hasMoreBefore($c['id'], (int) $messages[0]['id']),
             'live' => !empty($c['external_id']),
+            // Sending is offered only for synced WhatsApp chats; the server re-checks the connection.
+            'canSend' => ($c['source'] ?? '') === 'whatsapp' && !empty($c['external_id']),
             'hasNewer' => $hasNewer,
             'jump' => $jump,
             'approved' => Conversations::replies($c['id'], 'approved', 50),

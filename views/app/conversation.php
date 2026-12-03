@@ -176,12 +176,28 @@ $canSwear = $fp['swears'] ?? false;
         <div class="output-actions">
           <button type="button" class="btn btn-primary btn-sm" data-approve><?= icon('check') ?> <?= e(t('studio.approve')) ?></button>
           <button type="button" class="btn btn-ghost btn-sm" data-copy><?= icon('copy') ?> <?= e(t('studio.copy')) ?></button>
+          <?php if (!empty($canSend)): ?>
+            <button type="button" class="btn btn-ghost btn-sm" data-send><?= icon('send') ?> <?= e(t('send.button')) ?></button>
+          <?php endif; ?>
           <button type="button" class="btn btn-ghost btn-sm" data-edit><?= icon('pencil') ?> <?= e(t('studio.edit')) ?></button>
           <button type="button" class="btn btn-ghost btn-sm" data-again><?= icon('refresh') ?> <?= e(t('studio.again')) ?></button>
           <button type="button" class="icon-btn icon-btn-sm" data-reject title="<?= e(t('studio.reject')) ?>" aria-label="<?= e(t('studio.reject')) ?>"><?= icon('thumbs-down') ?></button>
         </div>
       </div>
       <div class="alert alert-error" data-studio-error hidden></div>
+      <?php if (!empty($canSend)): ?>
+        <dialog class="send-dialog" data-send-dialog aria-labelledby="send-title">
+          <form method="dialog">
+            <h3 id="send-title"><?= e(t('send.confirm_title', ['name' => $c['title']])) ?></h3>
+            <p class="muted small"><?= e(t('send.confirm_lead')) ?></p>
+            <blockquote class="send-preview" data-send-preview></blockquote>
+            <div class="send-actions">
+              <button value="cancel" class="btn btn-ghost" autofocus><?= e(t('common.cancel')) ?></button>
+              <button value="send" class="btn btn-primary" data-send-confirm><?= icon('send') ?> <?= e(t('send.confirm_button')) ?></button>
+            </div>
+          </form>
+        </dialog>
+      <?php endif; ?>
     </aside>
   </section>
 
