@@ -7,6 +7,11 @@ if (str_ends_with(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/models')) 
     echo json_encode(['data' => [['id' => 'fake']]]);
     return;
 }
+if (($in['model'] ?? '') === 'missing-model') {
+    http_response_code(404);
+    echo json_encode(['error' => ['message' => 'model "missing-model" not found, try pulling it first']]);
+    return;
+}
 if (str_ends_with(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/embeddings')) {
     // Bag of words in 16 buckets, with a few synonyms sharing a bucket, so tests can
     // check that search finds a message by meaning without sharing a single word.

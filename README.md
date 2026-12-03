@@ -194,6 +194,7 @@ Copy `.env.example` to `.env` if you want to change defaults. Environment variab
 |---|---|---|
 | `LLM_BASE_URL` | `http://127.0.0.1:11434/v1` | OpenAI-compatible API base URL |
 | `LLM_MODEL` | `gemma3:4b` | Default model; users can override it |
+| `LLM_FALLBACK_MODEL` | (none) | Used if the default model is missing or fails to load, e.g. `qwen3:8b` |
 | `LLM_API_KEY` | empty | Bearer token, if the server needs one |
 | `LLM_TIMEOUT` | `120` | Seconds of silence before a request gives up |
 | `LLM_MAX_TOKENS` | `1500` | Token budget per request, including hidden reasoning |

@@ -105,3 +105,27 @@ test('Drafter: times, days and numbers nobody mentioned are flagged as invented'
     T::eq(['domingo', '21:30'], $u('fica para domingo às 21:30', 'quando é o jantar?'), 'made-up time and day');
     T::eq([], $u('siga, logo vejo', 'vens hoje?'), 'no specifics, nothing flagged');
 });
+
+test('Client: the default model falls back once when it is missing, explicit models never do', function () {
+    \ChatMind\Config::set('LLM_BASE_URL', fake_llm());
+    \ChatMind\Config::set('LLM_MODEL', 'missing-model');
+    \ChatMind\Config::set('LLM_FALLBACK_MODEL', 'fake');
+    try {
+        $c = new \ChatMind\Llm\Client();
+        T::eq('bora ya', $c->complete([['role' => 'user', 'content' => 'vens?']]));
+        T::eq('fake', $c->model(), 'later calls go straight to the fallback');
+        $streamed = '';
+        T::eq('bora ya', (new \ChatMind\Llm\Client())->stream([['role' => 'user', 'content' => 'vens?']], [], static function (string $d) use (&$streamed) { $streamed .= $d; }));
+        T::eq('bora ya', $streamed, 'streaming falls back before the first token');
+        $err = null;
+        try {
+            (new \ChatMind\Llm\Client('missing-model'))->complete([['role' => 'user', 'content' => 'x']]);
+        } catch (\RuntimeException $e) {
+            $err = $e->getMessage();
+        }
+        T::eq('llm_model_missing', $err, 'an explicit model (benchmarks, vision) is never swapped');
+    } finally {
+        \ChatMind\Config::set('LLM_MODEL', 'fake');
+        \ChatMind\Config::set('LLM_FALLBACK_MODEL', '');
+    }
+});

@@ -16,6 +16,8 @@ final class Client
     private string $model;
     private string $apiKey;
     private int $timeout;
+    /** Used once if the default model is missing or fails to load (LLM_FALLBACK_MODEL). */
+    private ?string $fallback = null;
 
     public function __construct(?string $model = null)
     {
@@ -23,6 +25,12 @@ final class Client
         // Accept a full ".../chat/completions" URL too (v1 config compatibility).
         $this->baseUrl = preg_replace('#/chat/completions$#', '', $this->baseUrl) ?? $this->baseUrl;
         $this->model = $model ?: (string) Config::get('LLM_MODEL');
+        // Only the default model falls back: an explicit model (a benchmark, vision,
+        // embeddings) must fail loudly rather than quietly become another model.
+        if (!$model) {
+            $fb = trim((string) Config::get('LLM_FALLBACK_MODEL'));
+            $this->fallback = $fb !== '' && $fb !== $this->model ? $fb : null;
+        }
         $this->apiKey = (string) Config::get('LLM_API_KEY');
         $this->timeout = Config::int('LLM_TIMEOUT', 120);
     }
@@ -34,6 +42,11 @@ final class Client
 
     /** Non-streaming completion. */
     public function complete(array $messages, array $options = []): string
+    {
+        return $this->withFallback(fn () => $this->completeOnce($messages, $options));
+    }
+
+    private function completeOnce(array $messages, array $options): string
     {
         $payload = $this->payload($messages, $options, false);
         $raw = $this->request('/chat/completions', $payload);
@@ -51,6 +64,37 @@ final class Client
      * Returns the full visible text.
      */
     public function stream(array $messages, array $options, callable $onDelta): string
+    {
+        $started = false;
+        $tracked = static function (string $d) use ($onDelta, &$started): void {
+            $started = true;
+            $onDelta($d);
+        };
+        // Falling back halfway through a streamed reply would mix two models: only before the first token.
+        return $this->withFallback(fn () => $this->streamOnce($messages, $options, $tracked), static fn () => !$started);
+    }
+
+    /**
+     * Run $call; if the model is missing or failed to load (Ollama answers 500 when it runs
+     * out of memory) and a fallback is set, switch to it for good and run $call again.
+     */
+    private function withFallback(callable $call, ?callable $canRetry = null): string
+    {
+        try {
+            return $call();
+        } catch (RuntimeException $e) {
+            $loadFailure = in_array($e->getMessage(), ['llm_model_missing', 'llm_http_500'], true);
+            if ($this->fallback === null || !$loadFailure || ($canRetry && !$canRetry())) {
+                throw $e;
+            }
+            error_log("llm: {$this->model} unavailable ({$e->getMessage()}), using {$this->fallback}");
+            $this->model = $this->fallback;
+            $this->fallback = null;
+            return $call();
+        }
+    }
+
+    private function streamOnce(array $messages, array $options, callable $onDelta): string
     {
         $payload = $this->payload($messages, $options, true);
         $filter = new ThinkFilter();
