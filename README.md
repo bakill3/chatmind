@@ -205,6 +205,10 @@ Copy `.env.example` to `.env` if you want to change defaults. Environment variab
 | `UPLOAD_MAX_MB` | `30` | Largest import accepted |
 | `SYNC_MEDIA` | `1` | Set to `0` to sync messages without downloading media |
 | `MEDIA_MAX_MB` | `64` | Larger WhatsApp files are skipped |
+| `EMBED_MODEL` | `embeddinggemma` | Embedding model for semantic search (`ollama pull embeddinggemma`); `off` keeps full-text search only |
+| `VISION_MODEL` | `gemma4:e4b` | Model that describes photos and reads their text (`php bin/chatmind describe`) |
+| `SHADOW_MODEL` | `LLM_MODEL` | Faster model for Shadow Mode's background drafts |
+| `WHISPER_MODEL`, `WHISPER_DEVICE` | `small`, `cpu` | Voice-note transcription (faster-whisper in `storage/py/venv`) |
 
 ## Project layout
 
