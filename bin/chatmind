@@ -90,6 +90,11 @@ switch ($cmd) {
     case 'serve':
         $addr = current(array_filter(array_slice($argv, 2), static fn ($a) => !str_starts_with($a, '--'))) ?: '127.0.0.1:8000';
         Database::pdo();
+        $host = strtolower((string) preg_replace('/:\d+$/', '', $addr));
+        if (!in_array($host, ['127.0.0.1', 'localhost', '[::1]'], true)
+            && Config::bool('ALLOW_REGISTRATION', true) && (int) Database::pdo()->query('SELECT COUNT(*) FROM users')->fetchColumn() > 0) {
+            $warn("{$addr} is reachable from other devices and anyone there can register. Set ALLOW_REGISTRATION=false in .env.");
+        }
         Bridge::key(); // make sure the bridge can authenticate
         try {
             ChatMind\Support\Backup::daily();
