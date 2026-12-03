@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Photo descriptions skip animated stickers (the vision server answered them with an error that stalled the queue), and a server error right after a model swap is retried once
 - Background jobs wait while memory or disk is short, and jobs that load a second model wait while you are drafting, so the reply model keeps the GPU. Replies are never throttled and the model is never downgraded (`BG_MIN_MEMORY_MB`)
 - Default model for 8 GB GPUs is now `qwen3.5:9b`, chosen in a four-model benchmark and confirmed on a sealed test set; `LLM_FALLBACK_MODEL` (e.g. `qwen3:8b`) takes over if the default is missing or does not fit in memory
 - Four drafts per reply, the streamed one included, ranked together; drafts in a dialect you never write (Brazilian forms for a European Portuguese writer) or with times, days or numbers nobody mentioned rank last
