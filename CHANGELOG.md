@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+- Default model for 8 GB GPUs is now `qwen3.5:9b`, chosen in a four-model benchmark and confirmed on a sealed test set; `LLM_FALLBACK_MODEL` (e.g. `qwen3:8b`) takes over if the default is missing or does not fit in memory
+- Four drafts per reply, the streamed one included, ranked together; drafts in a dialect you never write (Brazilian forms for a European Portuguese writer) or with times, days or numbers nobody mentioned rank last
+- Drafts that run on into the chat transcript ("Them: ...") are cut
+- Semantic search: messages, voice-note transcripts and photo descriptions are embedded locally (`EMBED_MODEL`, default `embeddinggemma`) and fused with full-text search, so paraphrases and other languages are found
+- Photos are described and their text read by a local vision model (`VISION_MODEL`, default `gemma4:e4b`), searchable and visible to the drafting model
+- Voice notes are transcribed with faster-whisper and used in search, "Ask your chats" and drafts
+- Shadow Mode separates a different decision from a style miss and scores style only where the draft meant the same thing
+- Lab: rate drafts after the blind pick (would you send it, what is off), head-to-head duels between runs, a word-only judge, a sealed final split, best-of-k analysis and the `v4-rerank` variant
+- `export-training` and `tools/finetune/train_qlora.py` for a LoRA adapter on your own replies, held out from every test set, with all caches on a drive of your choice
+- Account safety: deleting an account needs the password and the typed email, always takes a backup first, and every step is in an audit trail; daily backups; tests can never open the real database
+- Telegram full account export import; send replies through WhatsApp with a confirmation step; read-only MCP server; per-chat AI policy (default, isolated, excluded)
+- WhatsApp session files are encrypted at rest; only one bridge runs at a time
+- One-step Windows installer with a desktop shortcut; `serve --open`
 - Replies on reasoning models (qwen3 and similar) skip the hidden thinking step on Ollama: about 1s instead of 15-30s
 - Personal questions are never answered yes or no for you unless you say so in "What do you want to say?"; drafts that loop are trimmed
 - Replies sound more like you: similar past exchanges are retrieved from all your chats and used as examples, and the prompt no longer pushes generic slang
