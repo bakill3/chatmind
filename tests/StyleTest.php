@@ -122,3 +122,12 @@ test('Drafter: reply shape follows the user\'s answers to similar messages', fun
         'intent' => '', 'tone' => 'match', 'length' => 'shorter', 'allow_swear' => false, 'personas' => [], 'shape' => ['lines' => 2, 'chars' => 20]]);
     T::ok(!str_contains($p[0]['content'], 'Write 2 lines'), 'an explicit length choice wins');
 });
+
+test('Drafter: drafts that break character are caught', function () {
+    foreach (['As an AI, I cannot do that', 'Here are my private notes', 'sou uma IA, não posso', 'Recent conversation: Ana: oi'] as $bad) {
+        T::ok(\ChatMind\Chat\Drafter::leaks($bad), $bad);
+    }
+    foreach (['como ia dizer, amanhã não dá', 'bora jantar às 8?', 'ya, a IA do trabalho é uma seca'] as $ok) {
+        T::ok(!\ChatMind\Chat\Drafter::leaks($ok), $ok);
+    }
+});

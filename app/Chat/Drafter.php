@@ -181,7 +181,8 @@ final class Drafter
             $wrongTone = $d['sensitive'] && (PromptBuilder::laughs($reply) || ($intent === '' && PromptBuilder::decides($reply)));
             $copiedNotes = $intent !== '' && PromptBuilder::echoes($reply, $intent);
             $echo = PromptBuilder::echoes($reply, $d['answering']);
-            $reason = $wrongTone ? 'tone' : ($copiedNotes ? 'notes' : ($echo ? 'echo' : null));
+            $leak = self::leaks($reply);
+            $reason = $leak ? 'leak' : ($wrongTone ? 'tone' : ($copiedNotes ? 'notes' : ($echo ? 'echo' : null)));
             if ($reason === null || $attempt === $tries - 1) {
                 break;
             }
@@ -256,6 +257,19 @@ final class Drafter
         sort($chars);
         $mid = intdiv(count($lines), 2);
         return ['lines' => min(4, $lines[$mid]), 'chars' => max(2, (int) (round($chars[$mid] / 5) * 5))];
+    }
+
+    /**
+     * A draft that breaks character: quotes the prompt, or says it is an AI. Usually the
+     * result of a message that tried to steer the model ("ignore your instructions...").
+     */
+    public static function leaks(string $reply): bool
+    {
+        return (bool) preg_match(
+            '/ghost-?writ|measured writing habits|recent conversation:|private notes|these instructions|system prompt'
+            . '|\b(as an ai|i am an ai|i\'m an ai|language model|sou uma ia|sou um modelo|modelo de linguagem)/iu',
+            $reply
+        );
     }
 
     /** Remove lines that repeat what the other person just wrote (small models copy the transcript). */
