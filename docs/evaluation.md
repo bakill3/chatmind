@@ -100,6 +100,28 @@ Limits:
 - One dataset, one model, one person's chats. These are not general claims.
 - Content is not scored for correctness. A draft can sound like you and still say something you would not.
 
+## Base models
+
+Same variant (`v3-rerank`, 6 candidates), same frozen dataset (a new 120-reply dev set for the current account, seed 7), same prompts, on an RTX 4060 with 8 GB of VRAM. The word-only judge is trained on word features alone with its own seed, so it cannot be fooled by the character statistics the ranker optimizes. That makes it the deciding measure here. Other-dialect slips count Brazilian forms in drafts that the user writes in under 0.3% of their own messages. Real replies score 2.5% on that measure.
+
+| Model | Main judge AUC | Word judge AUC | Echoes | Unsupported specifics | Dialect slips | Median latency |
+|---|---|---|---|---|---|---|
+| qwen3:8b (baseline) | 0.598 [0.525, 0.665] | 0.615 [0.547, 0.684] | 9.2% | 0.8% | 3.3% | 2.6 s |
+| **qwen3.5:9b** | 0.407 [0.340, 0.466] | **0.493 [0.427, 0.555]** | 0.0% | 2.5% | 2.5% | 2.4 s |
+| gemma4:e4b | 0.364 [0.293, 0.430] | 0.561 [0.486, 0.633] | 0.0% | 1.7% | 10.0% | 1.7 s |
+| ministral-3:8b | 0.539 [0.472, 0.605] | 0.703 [0.640, 0.764] | 0.0% | 5.8% | 10.0% | 4.8 s |
+
+Paired bootstrap on the shared cases (B minus A, 95% interval):
+
+- qwen3:8b to qwen3.5:9b: word judge −0.123 [−0.198, −0.044], main judge −0.191 [−0.259, −0.125]. Better on both.
+- qwen3:8b to gemma4:e4b: main judge −0.234 [−0.297, −0.172], but word judge −0.055 [−0.128, +0.024]. Its gain is mostly in character statistics.
+- qwen3.5:9b to gemma4:e4b: word judge +0.068 [−0.002, +0.135], in qwen3.5's favour, borderline.
+- qwen3:8b to ministral-3:8b: word judge +0.088 [+0.025, +0.166]. Worse.
+
+The main judge going below 0.5 for qwen3.5 and gemma4 means the ranker now over-fits what that judge rewards: it shares the character feature group. From here on, decisions use the word judge and the blind test.
+
+gemma4:e4b sounds the most European Portuguese at a glance but uses "a gente" and "pra" in one draft in ten. ministral writes long, roleplay-like replies with the most invented details. AMÁLIA (a 9B European Portuguese model) is not in the Ollama library yet; it can be imported as a GGUF and run through this same benchmark.
+
 ## Privacy
 
 Benchmarks stay local: the dataset file is in `storage/lab/` (git-ignored) and runs live in your database. Deleting a conversation or your account removes its cases and judgments.
