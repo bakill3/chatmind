@@ -63,6 +63,13 @@ final class Describer
                 self::save((int) $r['id'], $text);
                 $done++;
             } catch (\RuntimeException $e) {
+                if ($e->getMessage() === 'llm_http_400') {
+                    // The server read the request but not this file (Ollama cannot decode
+                    // some progressive JPEGs): mark it unreadable so the batch moves on.
+                    self::save((int) $r['id'], '');
+                    $failed++;
+                    continue;
+                }
                 if ($done + $failed === 0) {
                     throw $e; // model missing or server down: let the job retry later
                 }
