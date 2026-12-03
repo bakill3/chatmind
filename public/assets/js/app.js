@@ -970,6 +970,28 @@
     if (input.value.trim()) ask();
   }
 
+  // Time Machine: jump to a date, and a cited summary of the day on demand.
+  $('[data-time-jump]')?.addEventListener('change', (e) => e.target.form.submit());
+  const time = $('[data-time]');
+  if (time) {
+    const out = $('[data-time-out]', time);
+    const btn = $('[data-time-summary]', time);
+    const cite = (text) => esc(text).replace(/\[(\d+)\]/g, '<a href="#tsrc-$1" class="cite">[$1]</a>');
+    btn?.addEventListener('click', async () => {
+      btn.disabled = true;
+      out.innerHTML = `<p class="muted">${esc(t('memory_thinking'))}</p>`;
+      const d = await api('/api/time/summary', { method: 'POST', body: { date: time.dataset.date } }).catch((e) => { out.innerHTML = `<p class="error">${esc(e.message)}</p>`; return null; });
+      btn.disabled = false;
+      if (!d) return;
+      if (!d.found) { out.innerHTML = `<p class="memory-none">${esc(t('time_none'))}</p>`; return; }
+      out.innerHTML = `<p class="memory-answer">${cite(d.answer).replace(/\n/g, '<br>')}</p>` + d.sources.map((s) => `
+        <a class="memory-src" id="tsrc-${s.n}" href="${esc(s.url)}">
+          <span class="memory-src-head"><b>[${s.n}]</b> ${esc(s.title)}</span>
+          ${s.lines.map((l) => `<span class="memory-line"><b>${esc(l.who)}:</b> ${esc(l.text)}</span>`).join('')}
+        </a>`).join('');
+    });
+  }
+
   const lab = $('[data-lab]');
   if (lab) {
     let track = 'open';

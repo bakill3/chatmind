@@ -914,6 +914,18 @@ video.msg-media { margin: -3px -8px 5px; }
 }
 
 /* ---------------------------------------------------------------- blind test */
+.time-cal-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+.time-jump { margin-left: auto; }
+.time-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.time-day { display: grid; place-items: center; height: 34px; border-radius: 8px; font-size: 13px; color: inherit; text-decoration: none;
+  background: color-mix(in srgb, var(--accent) calc(var(--heat) * 70%), var(--surface-2)); }
+.time-day.is-empty { background: transparent; color: var(--text-3); }
+.time-day.is-on { outline: 2px solid var(--accent); outline-offset: 1px; font-weight: 700; }
+.time-earlier { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 12px 0; }
+.time-day-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.time-chat { border-top: 1px solid var(--border); padding: 10px 0; }
+.time-chat summary { cursor: pointer; }
+.time-chat .msgs { max-height: 360px; overflow: auto; margin: 8px 0; }
 .lab-bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .lab-pick { min-width: 240px; flex: 1; }
 .lab-score { margin-bottom: 10px; min-height: 1.4em; }
