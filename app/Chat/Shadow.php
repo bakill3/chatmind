@@ -113,9 +113,54 @@ final class Shadow
         }
         $real = implode("\n", $lines);
         $voice = Voice::model((int) $row['user_id']);
-        $pdo->prepare('UPDATE shadow_drafts SET real_id = ?, real_reply = ?, p_draft = ?, p_real = ?, matched_at = ? WHERE id = ?')->execute([
-            $firstId, $real, $voice?->prob($row['draft']), $voice?->prob($real), Database::now(), $row['id'],
+        $intent = self::intent((string) $row['draft'], $real);
+        $pdo->prepare('UPDATE shadow_drafts SET real_id = ?, real_reply = ?, p_draft = ?, p_real = ?, intent_same = ?, intent_score = ?, matched_at = ? WHERE id = ?')->execute([
+            $firstId, $real, $voice?->prob($row['draft']), $voice?->prob($real), (int) $intent['same'], $intent['score'], Database::now(), $row['id'],
         ]);
+    }
+
+    /**
+     * Did the draft mean the same as the real reply? Style can only be judged when it did:
+     * "bora" vs "não posso" is a different decision, not a style miss. Opposite yes/no
+     * polarity means different intent; longer replies need shared content words; short
+     * ones (most chat replies) need the same polarity and the same question-ness.
+     *
+     * @return array{same:bool,score:float}
+     */
+    public static function intent(string $draft, string $real): array
+    {
+        $a = self::acts($draft);
+        $b = self::acts($real);
+        $score = 0.0;
+        if ($a['terms'] && $b['terms']) {
+            $score = count(array_intersect($a['terms'], $b['terms'])) / count(array_unique(array_merge($a['terms'], $b['terms'])));
+        }
+        if ($a['polarity'] * $b['polarity'] < 0) {
+            return ['same' => false, 'score' => round($score, 3)];
+        }
+        $same = max(count($a['terms']), count($b['terms'])) >= 3
+            ? $score >= 0.15 || ($a['polarity'] !== 0 && $a['polarity'] === $b['polarity'])
+            : $a['polarity'] === $b['polarity'] && $a['question'] === $b['question'];
+        return ['same' => $same, 'score' => round($score, 3)];
+    }
+
+    private const YES = ['sim', 'yes', 'yeah', 'yep', 'claro', 'bora', 'ok', 'okay', 'okk', 'pode', 'combinado', 'certo', 'sure', 'boa', 'perfeito', 'siga', 'vamos', 'vou', 'consigo', 'posso', 'quero', 'gosto', 'adoro', 'concordo', 'exato', 'exatamente', 'isso'];
+    private const NO = ['nao', 'no', 'nope', 'nah', 'nunca', 'nada', 'never', 'cant', 'dont', 'impossivel', 'negativo', 'nem'];
+
+    /** @return array{polarity:int,question:bool,terms:list<string>} */
+    private static function acts(string $text): array
+    {
+        $t = strtr(mb_strtolower($text), ['á' => 'a', 'à' => 'a', 'â' => 'a', 'ã' => 'a', 'é' => 'e', 'ê' => 'e', 'í' => 'i', 'ó' => 'o', 'ô' => 'o', 'õ' => 'o', 'ú' => 'u', 'ç' => 'c', "'" => '']);
+        preg_match_all('/[\p{L}\p{N}]+/u', $t, $m);
+        $words = array_map(static fn ($w) => preg_replace('/(.)\1{2,}/u', '$1', $w), $m[0]); // "siiim" -> "sim"
+        $words = array_map(static fn ($w) => $w === 'n' ? 'nao' : ($w === 'si' || $w === 'ss' ? 'sim' : $w), $words);
+        $yes = (bool) array_intersect($words, self::YES);
+        $no = (bool) array_intersect($words, self::NO);
+        return [
+            'polarity' => $no ? -1 : ($yes ? 1 : 0), // "não, claro que não" is a no
+            'question' => str_contains($text, '?'),
+            'terms' => array_values(array_unique(array_filter(Memory::terms($t), static fn ($w) => mb_strlen($w) > 2 && !in_array($w, self::YES, true) && !in_array($w, self::NO, true)))),
+        ];
     }
 
     /**
@@ -125,15 +170,22 @@ final class Shadow
     public static function stats(int $userId): array
     {
         $stmt = Database::pdo()->prepare(
-            'SELECT s.p_draft, s.p_real FROM shadow_drafts s JOIN conversations c ON c.id = s.conversation_id
+            'SELECT s.p_draft, s.p_real, s.intent_same FROM shadow_drafts s JOIN conversations c ON c.id = s.conversation_id
               WHERE c.user_id = ? AND s.matched_at IS NOT NULL AND s.p_draft IS NOT NULL AND s.created_at >= ?'
         );
         $stmt->execute([$userId, gmdate('Y-m-d H:i:s', time() - 30 * 86400)]);
         $rows = $stmt->fetchAll();
-        $pass = count(array_filter($rows, static fn ($r) => (float) $r['p_draft'] >= (float) $r['p_real']));
+        $passes = static fn (array $r) => (float) $r['p_draft'] >= (float) $r['p_real'];
+        $pass = count(array_filter($rows, $passes));
+        // Style is judged only where the draft meant the same thing (rows from before 011 count as same).
+        $same = array_filter($rows, static fn ($r) => $r['intent_same'] === null || (int) $r['intent_same'] === 1);
+        $stylePass = count(array_filter($same, $passes));
         $all = Database::pdo()->prepare('SELECT COUNT(*) FROM shadow_drafts s JOIN conversations c ON c.id = s.conversation_id WHERE c.user_id = ?');
         $all->execute([$userId]);
-        return ['drafts' => (int) $all->fetchColumn(), 'paired' => count($rows), 'pass' => $pass, 'rate' => \ChatMind\Lab\Stats::wilson($pass, count($rows))];
+        return [
+            'drafts' => (int) $all->fetchColumn(), 'paired' => count($rows), 'pass' => $pass, 'rate' => \ChatMind\Lab\Stats::wilson($pass, count($rows)),
+            'intent_miss' => count($rows) - count($same), 'same' => count($same), 'style_rate' => \ChatMind\Lab\Stats::wilson($stylePass, count($same)),
+        ];
     }
 
     /** Shadow drafts run on the user's model unless SHADOW_MODEL picks a faster one. */

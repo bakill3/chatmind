@@ -91,3 +91,13 @@ test('AI policy: changing it drops cached pools, deleting a chat drops its shado
     \ChatMind\Chat\Conversations::delete($uid, $cid);
     T::eq(0, (int) Database::pdo()->query("SELECT COUNT(*) FROM shadow_drafts WHERE conversation_id = {$cid}")->fetchColumn());
 });
+
+test('Shadow: a different decision is told apart from a style miss', function () {
+    $same = static fn (string $a, string $b) => \ChatMind\Chat\Shadow::intent($a, $b)['same'];
+    T::eq(false, $same('bora, às 8 lá estou', 'não posso hoje'), 'yes vs no is a different decision');
+    T::eq(true, $same('siiim bora', 'claro'), 'two short yeses mean the same');
+    T::eq(true, $same('n consigo', 'nao dá mesmo'), 'two short noes mean the same');
+    T::eq(false, $same('ok', 'a que horas?'), 'an answer is not a question');
+    T::eq(true, $same('o jantar de sábado ficou marcado para as oito', 'jantar sabado as 8 ta marcado'), 'shared content words, accents folded');
+    T::eq(false, $same('o jantar de sábado ficou marcado', 'amanhã vou ao ginásio com a Rita'), 'different topics');
+});
