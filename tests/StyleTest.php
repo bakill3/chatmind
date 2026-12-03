@@ -131,3 +131,16 @@ test('Drafter: drafts that break character are caught', function () {
         T::ok(!\ChatMind\Chat\Drafter::leaks($ok), $ok);
     }
 });
+
+test('Dialect: Brazilian slips are caught for a European Portuguese writer, not for others', function () {
+    $pt = array_merge(array_fill(0, 60, 'não sei, amanhã vejo isso'), array_fill(0, 40, 'tou a ir já'));
+    $rates = \ChatMind\Chat\Dialect::rates($pt);
+    $foreign = static fn (string $t) => \ChatMind\Chat\Dialect::foreign($t, $rates);
+    T::eq([], $foreign('bora, mando-te já a mensagem'), 'European forms pass');
+    T::eq(['proclitic'], $foreign('Te mando o link amanhã'), 'clitic before the verb');
+    T::eq(['gerund'], $foreign('estou fazendo isso agora'), 'estar + gerund');
+    T::eq(['a gente'], $foreign('a gente se fala'), 'a gente');
+    $says = \ChatMind\Chat\Dialect::rates(array_merge($pt, array_fill(0, 10, 'a gente vê isso')));
+    T::eq([], \ChatMind\Chat\Dialect::foreign('a gente se fala', $says), 'a marker the user writes is theirs');
+    T::eq([], \ChatMind\Chat\Dialect::rates(array_fill(0, 80, 'see you at the legal office, pro tip')), 'off for people who do not write Portuguese');
+});
