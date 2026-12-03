@@ -1,13 +1,13 @@
 # One-step ChatMind setup for Windows 10/11.
 #
-#   powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 [-Model qwen3:8b] [-NoShortcut]
+#   powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 [-Model qwen3.5:9b] [-NoShortcut]
 #
 # Installs what is missing with winget (PHP, Ollama, Node.js for WhatsApp live sync),
 # enables the PHP extensions ChatMind needs, downloads the model, writes .env if there
 # is none, and puts a ChatMind shortcut on the desktop. Safe to run again: it skips
 # whatever is already there and never touches storage/ (your database and backups).
 param(
-  [string]$Model = "qwen3:8b",
+  [string]$Model = "qwen3.5:9b",
   [switch]$NoShortcut
 )
 $ErrorActionPreference = "Stop"

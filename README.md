@@ -40,7 +40,7 @@ Create an account, then click **Connect WhatsApp** and scan the QR code with you
 On Windows, one script installs everything that is missing (PHP, Ollama, Node.js), downloads the model and puts a ChatMind shortcut on the desktop. After that, double-click the shortcut or `ChatMind.cmd` to start the app and open it in your browser:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Model qwen3:8b
+powershell -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Model qwen3.5:9b
 ```
 
 WhatsApp sync needs [Node.js 20+](https://nodejs.org). `serve` installs and starts the sync bridge on its own the first time. Without Node, everything except live sync still works.
@@ -176,7 +176,7 @@ Measured writing habits of "Alex Morgan" (from 529 real messages in this chat):
 - Laughs by writing "haha".
 ```
 
-I tested it with `gemma3:4b` (fast, fine on a laptop CPU) and `qwen3:8b` (follows instructions more closely and writes better relationship summaries). Each user can pick a model in Settings.
+I tested it with `gemma3:4b` (fast, fine on a laptop CPU), `qwen3:8b` and `qwen3.5:9b`. On an 8 GB GPU `qwen3.5:9b` sounds most like the user in blind benchmarks, with `qwen3:8b` as a good fallback (see [docs/evaluation.md](docs/evaluation.md)). Each user can pick a model in Settings.
 
 ## Privacy and security
 
