@@ -44,6 +44,7 @@ final class TimeController
             Response::json(['ok' => false, 'error' => 'invalid'], 422);
         }
         session_write_close();
+        \ChatMind\Jobs\Resources::touch(); // background jobs give the GPU back for a while
         try {
             $r = TimeMachine::summary(new Client($user['llm_model'] ?: null), $user['id'], $date);
         } catch (\Throwable $e) {

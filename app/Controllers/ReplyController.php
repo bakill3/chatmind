@@ -54,6 +54,7 @@ final class ReplyController
 
         // Release the session lock so other tabs stay responsive while streaming.
         session_write_close();
+        \ChatMind\Jobs\Resources::touch(); // background jobs give the GPU back for a while
         self::startStream();
 
         $client = new Client($user['llm_model'] ?: null);

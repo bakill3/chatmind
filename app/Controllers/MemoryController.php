@@ -35,6 +35,7 @@ final class MemoryController
             Response::json(['ok' => false, 'error' => t('memory.too_short')], 422);
         }
         session_write_close(); // the model can take a while: do not block other tabs
+        \ChatMind\Jobs\Resources::touch(); // background jobs give the GPU back for a while
         try {
             $r = Memory::ask(new Client($user['llm_model'] ?: null), $user['id'], $q);
         } catch (\Throwable $e) {

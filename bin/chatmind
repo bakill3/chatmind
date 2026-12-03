@@ -129,8 +129,16 @@ switch ($cmd) {
         ChatMind\Jobs\Queue::recover();
         fwrite(STDOUT, gmdate('H:i:s') . " worker started\n");
         $lastTrain = 0;
+        $lastHeld = null;
         while (true) {
-            $job = ChatMind\Jobs\Queue::claim();
+            // Background jobs wait while memory or disk is short, or while the user is
+            // drafting (see Resources); interactive replies are never affected.
+            $held = ChatMind\Jobs\Resources::held();
+            if ($held['reason'] !== $lastHeld) {
+                $lastHeld = $held['reason'];
+                fwrite(STDOUT, gmdate('H:i:s') . ' ' . ($held['reason'] ? "holding " . implode(', ', $held['kinds']) . ": {$held['reason']}" : 'resources ok, running all jobs') . "\n");
+            }
+            $job = ChatMind\Jobs\Queue::claim(null, $held['kinds']);
             if ($job === null) {
                 // Idle: retrain voice models that have grown stale (at most hourly).
                 if (time() - $lastTrain > 3600) {
