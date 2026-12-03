@@ -979,6 +979,23 @@
     const contextEl = $('[data-lab-context]', lab);
     const opts = $$('.lab-option', lab);
     const nextBtn = $('[data-lab-next]', lab);
+    const rateEl = $('[data-lab-rate]', lab);
+    let rated = null; // case id whose draft can be rated (after the reveal)
+    let sendable = null;
+    async function saveRating() {
+      if (!rated || !sendable) return;
+      const issues = $$('[data-lab-issue][aria-pressed="true"]', lab).map((b) => b.dataset.labIssue);
+      await api('/api/lab/rate', { method: 'POST', body: { case: rated, sendable, issues } }).catch((e) => toast(e.message, 'error'));
+    }
+    $$('[data-lab-send]', lab).forEach((b) => b.addEventListener('click', () => {
+      sendable = b.dataset.labSend;
+      $$('[data-lab-send]', lab).forEach((x) => x.classList.toggle('is-on', x === b));
+    }));
+    $$('[data-lab-issue]', lab).forEach((b) => b.addEventListener('click', () => {
+      const on = b.getAttribute('aria-pressed') !== 'true';
+      b.setAttribute('aria-pressed', String(on));
+      b.classList.toggle('is-on', on);
+    }));
     const showScore = (s) => {
       const decided = s.judged - s.unsure;
       scoreEl.textContent = decided
@@ -989,6 +1006,9 @@
     async function load() {
       opts.forEach((o) => { o.classList.remove('is-real', 'is-draft', 'is-picked'); o.disabled = false; });
       nextBtn.hidden = true;
+      rateEl.hidden = true;
+      rated = sendable = null;
+      $$('[data-lab-send], [data-lab-issue]', lab).forEach((b) => { b.classList.remove('is-on'); b.setAttribute('aria-pressed', 'false'); });
       const d = await api(`/api/lab/next?run=${encodeURIComponent(runSel.value)}&track=${track}`);
       showScore(d.score);
       if (d.done) {
@@ -1006,6 +1026,7 @@
       if (!current) return;
       const pick = btn.dataset.labPick;
       const d = await api('/api/lab/judge', { method: 'POST', body: { case: current, pick } }).catch((e) => { toast(e.message, 'error'); return null; });
+      if (d) d.case = current;
       if (!d) return;
       current = null;
       opts.forEach((o) => {
@@ -1016,16 +1037,56 @@
       const msg = d.choice === 'real' ? t('lab_right') : d.choice === 'draft' ? t('lab_wrong') : t('lab_unsure', { side: d.real_side.toUpperCase() });
       toast(msg, d.choice === 'draft' ? 'error' : 'ok');
       showScore(d.score);
+      rated = d.case;
+      rateEl.hidden = false;
       nextBtn.hidden = false;
       nextBtn.focus();
     }));
-    nextBtn.addEventListener('click', () => load().catch((e) => toast(e.message, 'error')));
+    nextBtn.addEventListener('click', () => saveRating().then(load).catch((e) => toast(e.message, 'error')));
     runSel.addEventListener('change', () => load().catch((e) => toast(e.message, 'error')));
     $$('[data-lab-track]', lab).forEach((b) => b.addEventListener('click', () => {
       track = b.dataset.labTrack;
       $$('[data-lab-track]', lab).forEach((x) => x.classList.toggle('is-on', x === b));
       load().catch((e) => toast(e.message, 'error'));
     }));
+    load().catch((e) => toast(e.message, 'error'));
+  }
+
+  // Head-to-head: which of two runs' drafts would you send?
+  const duel = $('[data-duel]');
+  if (duel) {
+    let key = null;
+    const runA = $('[data-duel-run="a"]', duel);
+    const runB = $('[data-duel-run="b"]', duel);
+    const scoreEl = $('[data-duel-score]', duel);
+    const opts = $$('.lab-option', duel);
+    const bubble = (m) => `<div class="msg ${m.mine ? 'me' : 'them'}"><div class="bubble">${esc(m.text).replace(/\n/g, '<br>')}</div></div>`;
+    const showScore = (s) => {
+      scoreEl.textContent = s.duels ? t('duel_score', { n: s.duels, pct: Math.round(100 * s.b_share.mean), lo: Math.round(100 * s.b_share.lo), hi: Math.round(100 * s.b_share.hi) }) : t('lab_none');
+    };
+    async function load() {
+      key = null;
+      opts.forEach((o) => { o.disabled = false; o.classList.remove('is-picked'); });
+      if (runA.value === runB.value) { scoreEl.textContent = t('duel_same'); return; }
+      const d = await api(`/api/lab/duel?a=${encodeURIComponent(runA.value)}&b=${encodeURIComponent(runB.value)}`);
+      // Score is reported as "the higher-numbered run wins x%".
+      showScore(d.score);
+      if (d.done) { $('[data-duel-context]', duel).innerHTML = `<p class="muted">${esc(t('lab_done'))}</p>`; opts.forEach((o) => { o.disabled = true; }); return; }
+      key = d.key;
+      $('[data-duel-context]', duel).innerHTML = d.context.map(bubble).join('') + bubble({ mine: false, text: d.them });
+      $('[data-duel-left]', duel).textContent = d.left;
+      $('[data-duel-right]', duel).textContent = d.right;
+    }
+    $$('[data-duel-pick]', duel).forEach((btn) => btn.addEventListener('click', async () => {
+      if (!key) return;
+      const k = key;
+      key = null;
+      const d = await api('/api/lab/duel', { method: 'POST', body: { key: k, pick: btn.dataset.duelPick } }).catch((e) => { toast(e.message, 'error'); return null; });
+      if (!d) return;
+      showScore(d.score);
+      load().catch((e) => toast(e.message, 'error'));
+    }));
+    [runA, runB].forEach((s) => s.addEventListener('change', () => load().catch((e) => toast(e.message, 'error'))));
     load().catch((e) => toast(e.message, 'error'));
   }
 
