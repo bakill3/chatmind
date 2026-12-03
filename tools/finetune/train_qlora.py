@@ -2,38 +2,63 @@
 QLoRA fine-tune of a chat model on your own replies, then export to GGUF for Ollama.
 
   php bin/chatmind export-training --user=ID          # storage/exports/training-uID.jsonl
-  python tools/finetune/train_qlora.py storage/exports/training-uID.jsonl --base unsloth/Qwen3-8B-unsloth-bnb-4bit
-  ollama create chatmind-me -f storage/finetune/Modelfile
+  python tools/finetune/train_qlora.py storage/exports/training-uID.jsonl --dir E:/chatmind-train \
+         --base unsloth/Qwen3-8B-unsloth-bnb-4bit --ollama-base qwen3:8b --llama-cpp E:/llama.cpp
+  ollama create chatmind-me -f E:/chatmind-train/Modelfile
   php bin/chatmind eval v4-rerank --model=chatmind-me --n=120 --seed=7 --tracks=open --cands=6 --user=ID
 
 The export only holds replies from before the lab's dev cutoff, so the eval above tests
-the adapter on replies it never saw. Needs an NVIDIA GPU (8 GB is enough for an 8B model
-in 4-bit with these settings), about 15 GB of free disk, and:
+the adapter on replies it never saw.
 
-  pip install unsloth   (pulls torch, transformers, peft, trl, bitsandbytes)
+--dir (or CHATMIND_TRAIN_DIR) holds everything this downloads or writes: the Hugging Face
+cache with the 4-bit base, checkpoints and the adapter. Point it at a drive with room;
+the script checks free space before downloading. The result is a small LoRA adapter
+(GGUF, ~100 MB) that Ollama applies on top of the base model you already have
+(Modelfile: FROM <ollama-base> + ADAPTER), so no merged copy of the model is written.
+The adapter must be trained on the same weights as --ollama-base (e.g. Qwen3-8B for
+qwen3:8b). Needs an NVIDIA GPU (8 GB is enough for an 8B model in 4-bit with these
+settings), about 12 GB free in --dir, and:
 
-Everything stays local: the data, the adapter and the GGUF land in storage/finetune/
-(git-ignored).
+  pip install unsloth gguf   (pulls torch, transformers, peft, trl, bitsandbytes)
+  git clone --depth 1 https://github.com/ggml-org/llama.cpp   (for convert_lora_to_gguf.py)
+
+Everything stays local and out of Git.
 """
 import argparse
 import json
 import os
 import random
+import shutil
+import subprocess
 import sys
+
+NEED_GB = 12  # 4-bit base (~6) + torch kernels cache + checkpoints + adapter, with margin
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("data", help="JSONL from `chatmind export-training`")
     ap.add_argument("--base", default="unsloth/Qwen3-8B-unsloth-bnb-4bit", help="4-bit base model on Hugging Face")
-    ap.add_argument("--out", default="storage/finetune")
+    ap.add_argument("--dir", default=os.environ.get("CHATMIND_TRAIN_DIR", "storage/finetune"), help="where caches, checkpoints and outputs go")
+    ap.add_argument("--ollama-base", default="qwen3:8b", help="Ollama model the adapter is applied to (same weights as --base)")
+    ap.add_argument("--llama-cpp", default=os.environ.get("LLAMA_CPP_DIR"), help="llama.cpp checkout, for convert_lora_to_gguf.py")
     ap.add_argument("--epochs", type=float, default=2.0)
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--max-len", type=int, default=1024)
-    ap.add_argument("--quant", default="q4_k_m", help="GGUF quantization for Ollama")
     ap.add_argument("--holdout", type=float, default=0.05, help="share kept for validation loss")
     args = ap.parse_args()
+    args.out = os.path.abspath(args.dir)
+    os.makedirs(args.out, exist_ok=True)
+    free = shutil.disk_usage(args.out).free / 1e9
+    if free < NEED_GB:
+        print(f"only {free:.1f} GB free where --dir points ({args.out}); need about {NEED_GB} GB. "
+              "Use --dir on another drive.", file=sys.stderr)
+        return 1
+    # Every download and cache goes under --dir, not the system drive.
+    for var, sub in (("HF_HOME", "hf"), ("HF_DATASETS_CACHE", "hf/datasets"), ("TRITON_CACHE_DIR", "triton"),
+                     ("TORCHINDUCTOR_CACHE_DIR", "inductor"), ("UNSLOTH_CACHE_DIR", "unsloth")):
+        os.environ[var] = os.path.join(args.out, sub)
 
     rows = [json.loads(l) for l in open(args.data, encoding="utf-8") if l.strip()]
     if len(rows) < 200:
@@ -52,7 +77,7 @@ def main() -> int:
     model, tok = FastLanguageModel.from_pretrained(args.base, max_seq_length=args.max_len, load_in_4bit=True)
     model = FastLanguageModel.get_peft_model(
         model, r=args.rank, lora_alpha=args.rank, lora_dropout=0.0, bias="none",
-        target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+        target_modules=targets(model),
         use_gradient_checkpointing="unsloth", random_state=7,
     )
 
@@ -77,14 +102,29 @@ def main() -> int:
     print("validation:", trainer.evaluate())
 
     adapter = os.path.join(args.out, "adapter")
-    model.save_pretrained(adapter)
+    model.save_pretrained(adapter)  # LoRA weights only (~100 MB), no merged model
     tok.save_pretrained(adapter)
-    model.save_pretrained_gguf(os.path.join(args.out, "gguf"), tok, quantization_method=args.quant)
-    gguf = next(f for f in os.listdir(os.path.join(args.out, "gguf")) if f.endswith(".gguf"))
+    if not args.llama_cpp:
+        print(f"adapter saved in {adapter}. Convert it with llama.cpp's convert_lora_to_gguf.py (pass --llama-cpp).")
+        return 0
+    gguf = os.path.join(args.out, "adapter.gguf")
+    subprocess.run([sys.executable, os.path.join(args.llama_cpp, "convert_lora_to_gguf.py"), adapter,
+                    "--outfile", gguf, "--outtype", "f16"], check=True)
     with open(os.path.join(args.out, "Modelfile"), "w", encoding="utf-8") as fh:
-        fh.write(f"FROM ./gguf/{gguf}\nPARAMETER temperature 0.8\n")
+        fh.write(f"FROM {args.ollama_base}\nADAPTER {gguf}\nPARAMETER temperature 0.8\n")
     print(f"done. Next: ollama create chatmind-me -f {os.path.join(args.out, 'Modelfile')}")
     return 0
+
+
+def targets(model) -> list:
+    """The usual attention and MLP projections, keeping only the ones this architecture has
+    (hybrid models such as Qwen3.5 name some layers differently)."""
+    wanted = {"q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"}
+    have = {name.rsplit(".", 1)[-1] for name, _ in model.named_modules()}
+    found = sorted(wanted & have)
+    if len(found) < 4:
+        raise SystemExit(f"unexpected architecture, projections found: {found}")
+    return found
 
 
 def response_markers(tok) -> dict:
