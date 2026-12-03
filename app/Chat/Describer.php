@@ -70,10 +70,9 @@ final class Describer
                     $failed++;
                     continue;
                 }
-                if ($done + $failed === 0) {
-                    throw $e; // model missing or server down: let the job retry later
-                }
-                $failed++;
+                // Server down or model missing: stop the batch and leave every row still
+                // pending, so the job (or the next backfill) retries them all later.
+                throw $e;
             }
         }
         return [$done, $failed];
