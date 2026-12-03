@@ -1,14 +1,21 @@
 <?php
-// Minimal OpenAI-compatible endpoint for offline tests: always replies "bora ya".
+// Minimal OpenAI-compatible endpoint for offline tests. Replies "bora ya", except:
+// memory questions get an answer citing excerpt [1] (or a bogus [99] when asked about "ghost").
 header('Content-Type: application/json');
 $in = json_decode((string) file_get_contents('php://input'), true) ?: [];
 if (str_ends_with(parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), '/models')) {
     echo json_encode(['data' => [['id' => 'fake']]]);
     return;
 }
+$system = (string) ($in['messages'][0]['content'] ?? '');
+$user = (string) (end($in['messages'])['content'] ?? '');
+$reply = 'bora ya';
+if (str_contains($system, 'numbered excerpts')) {
+    $reply = str_contains($user, 'ghost') ? 'It was on Friday [99].' : 'On Saturday at 8 [1].';
+}
 if (!empty($in['stream'])) {
     header('Content-Type: text/event-stream');
-    echo 'data: ' . json_encode(['choices' => [['delta' => ['content' => 'bora ya']]]]) . "\n\ndata: [DONE]\n\n";
+    echo 'data: ' . json_encode(['choices' => [['delta' => ['content' => $reply]]]]) . "\n\ndata: [DONE]\n\n";
     return;
 }
-echo json_encode(['choices' => [['message' => ['content' => 'bora ya']]]]);
+echo json_encode(['choices' => [['message' => ['content' => $reply]]]]);

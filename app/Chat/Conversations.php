@@ -123,6 +123,7 @@ final class Conversations
             // Models and caches derived from this chat are rebuilt without it.
             Examples::forget($userId);
             Voice::forget($userId);
+            Memory::rebuild(); // the search index must not keep the deleted text
         }
     }
 

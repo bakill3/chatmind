@@ -186,6 +186,7 @@ final class AppController
         \ChatMind\Chat\Voice::forget($user['id']);
         \ChatMind\Chat\Examples::forget($user['id']);
         \ChatMind\Lab\Dataset::forget($user['id']);
+        \ChatMind\Chat\Memory::rebuild();
         Auth::logout();
         Response::redirect('/');
     }
@@ -221,7 +222,8 @@ final class AppController
                 'sent_at' => $r['sent_at'],
                 'snippet' => self::snippet($r['body'], $q),
             ];
-        }, Conversations::search($user['id'], $q));
+        // Ranked full-text first (any word, accents ignored); substring scan for fragments like numbers.
+        }, \ChatMind\Chat\Memory::search($user['id'], $q, 30) ?: Conversations::search($user['id'], $q));
         Response::json(['ok' => true, 'results' => $results]);
     }
 

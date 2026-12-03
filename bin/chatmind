@@ -246,6 +246,33 @@ switch ($cmd) {
         }
         exit(0);
 
+    case 'search':
+    case 'ask':
+        // php bin/chatmind search "words" [--user=N]   |   php bin/chatmind ask "question" [--user=N] [--model=M]
+        $opts = [];
+        foreach (array_slice($argv, 2) as $a) {
+            if (preg_match('/^--([a-z]+)=(.*)$/', $a, $m)) {
+                $opts[$m[1]] = $m[2];
+            } else {
+                $opts['q'] = trim(($opts['q'] ?? '') . ' ' . $a);
+            }
+        }
+        $uid = (int) ($opts['user'] ?? Database::pdo()->query('SELECT MIN(id) FROM users')->fetchColumn());
+        if ($cmd === 'search') {
+            foreach (ChatMind\Chat\Memory::search($uid, (string) ($opts['q'] ?? ''), 20) as $h) {
+                echo substr((string) $h['sent_at'], 0, 16) . '  ' . $h['title'] . '  ' . ($h['mine'] ? 'me' : $h['sender']) . ': ' . mb_substr(str_replace("\n", ' ', $h['body']), 0, 120) . "\n";
+            }
+            exit(0);
+        }
+        $t = microtime(true);
+        $r = ChatMind\Chat\Memory::ask(new Client($opts['model'] ?? null), $uid, (string) ($opts['q'] ?? ''));
+        echo ($r['found'] ? $r['answer'] : '(not found in your chats)') . "\n\n";
+        foreach ($r['sources'] as $s) {
+            echo "[{$s['n']}] {$s['title']}, " . substr((string) $s['sent_at'], 0, 10) . " (message #{$s['message_id']})\n";
+        }
+        echo sprintf("%d excerpts read, %.1fs\n", $r['excerpts'], microtime(true) - $t);
+        exit(0);
+
     case 'export-dataset':
         // php bin/chatmind export-dataset <conversation id> [file.jsonl]
         $c = findConversation((int) ($argv[2] ?? 0));
