@@ -106,6 +106,7 @@ test('Resources: background jobs wait for memory, disk and the user, nothing is 
     $held = static fn (?int $mem, ?int $disk, int $idle) => \ChatMind\Jobs\Resources::held(['commit_mb' => $mem, 'disk_mb' => $disk, 'idle_s' => $idle])['kinds'];
     T::eq([], $held(8000, 50000, 9999), 'plenty of everything: all jobs run');
     T::eq([], $held(null, null, 9999), 'unknown platform: never blocks');
+    T::eq(\ChatMind\Jobs\Resources::MODEL_JOBS, \ChatMind\Jobs\Resources::held(['commit_mb' => 9000, 'disk_mb' => 90000, 'idle_s' => 9999, 'training' => true])['kinds'], 'fine-tuning owns the GPU');
     T::eq(\ChatMind\Jobs\Resources::MODEL_JOBS, $held(1500, 50000, 9999), 'low memory: every model job waits');
     T::eq(\ChatMind\Jobs\Resources::MODEL_JOBS, $held(8000, 900, 9999), 'low disk (page file cannot grow): every model job waits');
     T::eq(\ChatMind\Jobs\Resources::SWAPPING, $held(8000, 50000, 30), 'user drafting: jobs that swap models wait, shadow drafts go on');
