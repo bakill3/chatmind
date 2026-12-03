@@ -114,6 +114,8 @@ final class Drafter
             'style_fp' => ($chatFp && $chatFp['messages'] >= 40) ? $chatFp : ($globalFp ?? $chatFp),
             'vocab' => PromptBuilder::vocabulary($all, $me),
             'dialect' => isset($off['dialect']) ? null : ($in['dialect'] ?? null),
+            // What the chat and the notes already say: times, days and numbers outside it are invented.
+            'known' => isset($off['grounding']) ? null : implode(' ', array_map([Memory::class, 'shown'], $history)) . ' ' . $intent,
             'ablate' => array_keys($off),
         ];
     }
@@ -229,12 +231,16 @@ final class Drafter
             }
             $cands[] = ['reply' => $w['reply'], 'score' => $score ? (float) $score($w['reply']) : 0.0, 'i' => $i,
                 // Words from a dialect the user does not write in ("a gente", "te mando"): ranked last.
-                'foreign' => !empty($d['dialect']) ? count(Dialect::foreign($w['reply'], $d['dialect'])) : 0] + $w;
+                'foreign' => !empty($d['dialect']) ? count(Dialect::foreign($w['reply'], $d['dialect'])) : 0,
+                // A time, day or number nobody mentioned: plausible but made up.
+                'invented' => isset($d['known']) ? count(self::unsupported($w['reply'], $d['known'])) : 0] + $w;
         }
         if (!$cands) {
             return $first + ['candidates' => []];
         }
-        usort($cands, static fn ($a, $b) => [$a['foreign'] > 0, $b['score']] <=> [$b['foreign'] > 0, $a['score']]);
+        // Wrong dialect first, then invented specifics, rank last; the voice score breaks ties.
+        // Nothing is refused or hedged: if every candidate has one, the best-sounding still wins.
+        usort($cands, static fn ($a, $b) => [$a['foreign'] > 0, $a['invented'] > 0, $b['score']] <=> [$b['foreign'] > 0, $b['invented'] > 0, $a['score']]);
         $top = $cands[0];
         return ['reply' => $top['reply'], 'attempts' => $top['attempts'], 'reason' => $top['reason'],
             'candidates' => array_map(static fn ($c) => ['reply' => $c['reply'], 'score' => $c['score'], 'i' => $c['i']], $cands)];
@@ -267,6 +273,18 @@ final class Drafter
      * A draft that breaks character: quotes the prompt, or says it is an AI. Usually the
      * result of a message that tried to steer the model ("ignore your instructions...").
      */
+    /**
+     * Times, weekdays and numbers in $reply that do not appear in $known.
+     *
+     * @return list<string>
+     */
+    public static function unsupported(string $reply, string $known): array
+    {
+        $known = mb_strtolower($known);
+        preg_match_all('/\b\d{1,4}(?:[:h.]\d{2})?\b|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|segunda|terça|quarta|quinta|sexta|sábado|domingo)\b/iu', $reply, $m);
+        return array_values(array_filter($m[0], static fn ($s) => !str_contains($known, mb_strtolower($s))));
+    }
+
     public static function leaks(string $reply): bool
     {
         return (bool) preg_match(

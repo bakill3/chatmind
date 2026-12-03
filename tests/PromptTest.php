@@ -98,3 +98,10 @@ test('ThinkFilter: strips reasoning blocks even when tags are split across chunk
     $f = new ThinkFilter();
     T::eq('', $f->push('<think>never closed') . $f->finish(), 'unterminated block dropped');
 });
+
+test('Drafter: times, days and numbers nobody mentioned are flagged as invented', function () {
+    $u = static fn (string $r, string $k) => \ChatMind\Chat\Drafter::unsupported($r, $k);
+    T::eq([], $u('bora às 20h no sábado', 'jantar sábado às 20h?'), 'repeating what was said is fine');
+    T::eq(['domingo', '21:30'], $u('fica para domingo às 21:30', 'quando é o jantar?'), 'made-up time and day');
+    T::eq([], $u('siga, logo vejo', 'vens hoje?'), 'no specifics, nothing flagged');
+});
