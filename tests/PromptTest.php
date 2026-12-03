@@ -140,3 +140,10 @@ test('Drafter: the streamed draft competes with the new ones under the same rule
     T::eq(2, count($out['candidates']), 'streamed + new');
     T::eq('bora ya', $out['reply'], 'a Brazilian slip loses even with a higher voice score');
 });
+
+test('Prompt: a reply that runs on into the transcript is cut where the other side starts', function () {
+    $c = static fn (string $r) => \ChatMind\Chat\PromptBuilder::cleanReply($r, 'Gabriel Brandão');
+    T::eq("Com certeza\nàs 10h?", $c("Com certeza\nàs 10h?\nThem: só consigo segunda\nGabriel Brandão: Uiii"));
+    T::eq('Siga', $c("Siga\nGabriel Brandão (me): amanhã falamos"));
+    T::eq("Text: o recibo diz 4€\nboa", $c("Text: o recibo diz 4€\nboa"), 'other labels are left alone');
+});

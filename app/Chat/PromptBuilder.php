@@ -466,6 +466,10 @@ TXT;
     {
         $reply = trim($reply);
         $reply = preg_replace('/^' . preg_quote($me, '/') . '\s*:\s*/iu', '', $reply) ?? $reply;
+        // A model that keeps going writes the other side too ("Them: ...", "Me (me): ...").
+        // Everything from the first such line on is not the reply.
+        $parts = preg_split('/\R(?=(?:Them|' . preg_quote($me, '/') . '(?: \(me\))?)\s*:)/iu', $reply, 2);
+        $reply = $parts[0] ?? $reply;
         if (preg_match('/^(["“«])(.*)(["”»])$/su', $reply, $m) && !str_contains($m[2], $m[1])) {
             $reply = $m[2];
         }
