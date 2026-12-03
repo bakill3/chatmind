@@ -101,3 +101,19 @@ test('Shadow: a different decision is told apart from a style miss', function ()
     T::eq(true, $same('o jantar de sábado ficou marcado para as oito', 'jantar sabado as 8 ta marcado'), 'shared content words, accents folded');
     T::eq(false, $same('o jantar de sábado ficou marcado', 'amanhã vou ao ginásio com a Rita'), 'different topics');
 });
+
+test('Resources: background jobs wait for memory, disk and the user, nothing is dropped', function () {
+    $held = static fn (?int $mem, ?int $disk, int $idle) => \ChatMind\Jobs\Resources::held(['commit_mb' => $mem, 'disk_mb' => $disk, 'idle_s' => $idle])['kinds'];
+    T::eq([], $held(8000, 50000, 9999), 'plenty of everything: all jobs run');
+    T::eq([], $held(null, null, 9999), 'unknown platform: never blocks');
+    T::eq(\ChatMind\Jobs\Resources::MODEL_JOBS, $held(1500, 50000, 9999), 'low memory: every model job waits');
+    T::eq(\ChatMind\Jobs\Resources::MODEL_JOBS, $held(8000, 900, 9999), 'low disk (page file cannot grow): every model job waits');
+    T::eq(\ChatMind\Jobs\Resources::SWAPPING, $held(8000, 50000, 30), 'user drafting: jobs that swap models wait, shadow drafts go on');
+    $uid = sync_user('Res');
+    $a = Queue::push($uid, 'media.describe', []);
+    $b = Queue::push($uid, 'shadow.draft', ['conversation' => 1, 'trigger' => 1]);
+    $job = Queue::claim(null, \ChatMind\Jobs\Resources::SWAPPING);
+    T::ok($job !== null && (int) $job['id'] !== $a, 'held kinds are skipped, not claimed');
+    T::eq('queued', Database::pdo()->query("SELECT status FROM jobs WHERE id = {$a}")->fetchColumn(), 'and stay queued for later');
+    Database::pdo()->exec("DELETE FROM jobs WHERE id IN ({$a}, {$b})");
+});

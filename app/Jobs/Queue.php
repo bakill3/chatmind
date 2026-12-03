@@ -36,13 +36,14 @@ final class Queue
     }
 
     /** Claim the oldest ready job, or null. The status update is conditional, so two workers never take the same job. */
-    public static function claim(?array $kinds = null): ?array
+    public static function claim(?array $kinds = null, array $skip = []): ?array
     {
         $pdo = Database::pdo();
         $in = $kinds ? ' AND kind IN (' . implode(',', array_fill(0, count($kinds), '?')) . ')' : '';
+        $in .= $skip ? ' AND kind NOT IN (' . implode(',', array_fill(0, count($skip), '?')) . ')' : '';
         for ($try = 0; $try < 5; $try++) {
             $stmt = $pdo->prepare("SELECT * FROM jobs WHERE status = 'queued' AND run_after <= ?{$in} ORDER BY id LIMIT 1");
-            $stmt->execute(array_merge([Database::now()], $kinds ?? []));
+            $stmt->execute(array_merge([Database::now()], $kinds ?? [], array_values($skip)));
             $job = $stmt->fetch();
             $stmt->closeCursor();
             if (!$job) {
