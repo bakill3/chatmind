@@ -56,6 +56,11 @@ final class Database
         if ($path !== ':memory:' && !preg_match('#^([A-Za-z]:)?[\\\\/]#', $path)) {
             $path = CM_ROOT . '/' . $path;
         }
+        // Tests and experiments must never touch the real database: refuse outright.
+        if (getenv('CM_TESTING') === '1' && $path !== ':memory:'
+            && realpath(dirname($path)) === realpath(CM_ROOT . '/storage')) {
+            throw new \RuntimeException('Refusing to open the real database while CM_TESTING=1: ' . $path);
+        }
         if ($path !== ':memory:' && !is_dir(dirname($path))) {
             mkdir(dirname($path), 0775, true);
         }

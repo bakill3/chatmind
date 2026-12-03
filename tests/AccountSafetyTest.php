@@ -58,3 +58,8 @@ test('Account safety: deletion is guarded, backed up and audited', function () {
         $pdo = $restored = null;
     }
 });
+
+test('Safety: with CM_TESTING=1 the real database can never be opened', function () {
+    $out = shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(CM_ROOT . '/tests/fixtures/open-real-db.php') . ' 2>&1');
+    T::ok(str_contains((string) $out, 'REFUSED'), 'got: ' . trim((string) $out));
+});

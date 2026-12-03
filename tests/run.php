@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 putenv('DB_DRIVER=sqlite');
 putenv('DB_PATH=:memory:');
+putenv('CM_TESTING=1'); // app/Database.php then refuses the real storage/ database
 putenv('LLM_BASE_URL=http://127.0.0.1:9/v1');
 // Media tests write files: keep them out of the real storage/ folder.
 $testStorage = sys_get_temp_dir() . '/chatmind-tests-' . getmypid();
