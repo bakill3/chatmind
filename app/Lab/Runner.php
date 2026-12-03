@@ -350,7 +350,8 @@ final class Runner
             return $pool[0];
         };
         $out = ['cases' => count($byCase)];
-        $maxK = min(array_map(static fn ($v) => min(array_map('count', $v)), $byCase ?: [[[]]]));
+        // Cases where some candidates failed their checks have fewer: they use all they have.
+        $maxK = max(array_map(static fn ($v) => max(array_map('count', $v)), $byCase ?: [[[]]]));
         foreach ($runIds as $rid) {
             for ($k = 1; $k <= $maxK; $k++) {
                 $pr = $pd = $prw = $pdw = [];
@@ -360,7 +361,7 @@ final class Runner
                     $pd[] = $c['j'];
                     $pdw[] = $c['w'];
                 }
-                $out['runs'][$rid][$k] = ['auc' => Stats::pairedAuc($pr, $pd)['mean'], 'auc_w' => Stats::pairedAuc($prw, $pdw)['mean']];
+                $out['runs'][$rid][$k] = ['auc' => Stats::auc($pr, $pd), 'auc_w' => Stats::auc($prw, $pdw)];
             }
         }
         if (count($runIds) > 1) {
@@ -377,7 +378,7 @@ final class Runner
                     $pd[] = $c['j'];
                     $pdw[] = $c['w'];
                 }
-                $out['pool'][$k] = ['auc' => Stats::pairedAuc($pr, $pd)['mean'], 'auc_w' => Stats::pairedAuc($prw, $pdw)['mean'], 'total' => $k * count($runIds)];
+                $out['pool'][$k] = ['auc' => Stats::auc($pr, $pd), 'auc_w' => Stats::auc($prw, $pdw), 'total' => $k * count($runIds)];
             }
         }
         return $out;
